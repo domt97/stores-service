@@ -2,6 +2,9 @@ package com.dotran.oms.store.infrastructure.rest.api;
 
 import com.dotran.oms.core.annotation.WebAdapter;
 import com.dotran.oms.core.domain.id.MerchantId;
+import com.dotran.oms.core.domain.id.UserId;
+import com.dotran.oms.core.security.CurrentUser;
+import com.dotran.oms.store.application.command.merchant.CreateMerchantCmd;
 import com.dotran.oms.store.application.usecase.merchant.CreateMerchantUseCase;
 import com.dotran.oms.store.application.usecase.merchant.GetMerchantUseCase;
 import com.dotran.oms.store.infrastructure.rest.dto.request.CreateMerchantRequest;
@@ -38,18 +41,21 @@ public class MerchantController {
     private final GetMerchantUseCase getMerchantUseCase;
     private final MerchantRestMapper merchantRestMapper;
 
-    @Operation(summary = "Register a merchant", description = "A seller registers its company; the merchant is active immediately")
+    @Operation(summary = "Register a merchant", description = "A seller registers its company; the merchant is active immediately. With a token the signed-in user becomes its OWNER")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "201", description = "Merchant registered",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = MerchantResponse.class))),
-            @ApiResponse(responseCode = "400", description = "Invalid request body", content = @Content),
+            @ApiResponse(responseCode = "400", description = "Invalid request body, or a user id that cannot be a member", content = @Content),
+            @ApiResponse(responseCode = "401", description = "Invalid token (no token is still accepted until sign-in is required)", content = @Content),
             @ApiResponse(responseCode = "409", description = "Merchant code already exists", content = @Content)
     })
     @PostMapping("/merchants")
     @ResponseStatus(HttpStatus.CREATED)
-    public MerchantResponse registerMerchant(@RequestBody @Valid CreateMerchantRequest request) {
-        return merchantRestMapper.toMerchantResponse(
-                createMerchantUseCase.create(merchantRestMapper.fromRequestToCmd(request)));
+    public MerchantResponse registerMerchant(@CurrentUser(required = false) UserId registrant,
+                                             @RequestBody @Valid CreateMerchantRequest request) {
+        CreateMerchantCmd cmd = merchantRestMapper.fromRequestToCmd(request);
+        cmd.setRegistrant(registrant);
+        return merchantRestMapper.toMerchantResponse(createMerchantUseCase.create(cmd));
     }
 
     @Operation(summary = "Get merchant", description = "Retrieves the merchant profile")

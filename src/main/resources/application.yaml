@@ -50,7 +50,33 @@ aws:
     # No default: a missing setting fails the startup instead of reading a generic bucket name (sa-aws-platform rule 2).
     store-product-bucket: ${AWS_S3_STORE_PRODUCT_BUCKET}
 
+oms:
+  # Access tokens (ADR 0008, oms-core 1.3.0 OmsSecurity; SecurityConfig). Until stores PR B: /v1 OPTIONAL (no token passes
+  # as anonymous, a sent token must be valid), /internal OPEN; both log a WARN at startup.
+  security:
+    # No defaults: a missing setting fails the startup (localdev sets the local Keycloak in application-localdev.yaml).
+    issuer-uri: ${OMS_SECURITY_ISSUER_URI}
+    jwk-set-uri: ${OMS_SECURITY_JWK_SET_URI}
+    v1-mode: OPTIONAL
+    internal-mode: OPEN
+    # Need a user token in every mode. GET …/stores is exact: POST …/stores (create store) and GET …/stores/{storeId}
+    # keep today's access until PR B.
+    authenticated-paths:
+      - /v1/store/me/**
+      - GET /v1/store/merchants/*/stores
+      - /v1/store/admin/**
+    # Platform admins only (T9): the realm role from an oms-admin token.
+    role-paths:
+      - pattern: /v1/store/admin/**
+        role: platform-admin
+        client: oms-admin
+
 app:
+  logging:
+    mdc:
+      fields:
+        # The member path id of the member endpoints; never configure userId (oms-core sets it from the token).
+        memberId: { format: uuid, sources: [path] }
   # Excel product import limits (BR-CAT-13); see ProductImportLimits for the meaning of each value.
   import:
     max-bytes: ${IMPORT_MAX_BYTES:5242880}

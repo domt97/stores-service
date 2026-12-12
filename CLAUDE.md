@@ -11,8 +11,34 @@ change gets: workspace `CLAUDE.md` → *Review policy*. Branches, CI and oms-cor
 ## Owns
 
 Stores (config, address, business hours, availability windows), the store's **own product catalog**
-(products, SKUs, images), collections, Excel product import. Publishes `ProductCreated` and `ProductUpdated`.
-Postgres DB `store`, schema `store` (owns `merchants`); files in S3. Port **8048**.
+(products, SKUs, images), collections, Excel product import, and **who may act for a merchant** (ADR 0008:
+`merchant_members`, `merchant_member_stores`, V12). Publishes `ProductCreated`, `ProductUpdated` and
+`MerchantMemberChanged`. Postgres DB `store`, schema `store` (owns `merchants`); files in S3. Port **8048**.
+
+### Members and access (ADR 0008; slice A1 of stores PR A, then A2 invitations, A3 member edit)
+- **Spring Security** through oms-core 1.3.0 (`infrastructure/security/SecurityConfig`, `oms.security` in
+  `application.yaml`): `/v1` **OPTIONAL** until stores PR B (no token passes as anonymous, a sent token must be valid),
+  `/internal` OPEN; `/v1/store/me/**`, `GET /v1/store/merchants/*/stores` (exact) and `/v1/store/admin/**` need a token
+  in every mode; `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
+  denied (Swagger only with `oms.security.public-docs`, localdev). `@CurrentUser UserId` in controllers. No actuator yet,
+  so no denial metric: the oms-core WARN per denial is the signal (D-A5).
+- **Registration** with a token makes the user the OWNER (v0) and publishes its snapshot, in the registration's
+  transaction; without a token (optional mode) the merchant has **no OWNER** until the admin assigns one. So in A1 it is
+  "at most one" ACTIVE OWNER per merchant (`uk_merchant_members_one_owner`, partial unique index), not "exactly one".
+- **Admin** (`AdminMemberController`): `POST /v1/store/admin/merchants/{m}/owner {userId}` assigns or transfers the
+  OWNER (old OWNER REMOVED **first**, then the target promoted or inserted; the target already OWNER → 200, nothing
+  written); `POST /v1/store/admin/merchant-members/republish {merchantId?, after?}` re-sends snapshots (version + 1, at
+  most 500 members or 5 s per call, one transaction per member; finished only when `busy` is false and `nextCursor` is
+  null; a busy member stops the call so none is passed over).
+- **Reads**: `GET /v1/store/me/memberships` (own ACTIVE memberships), `GET /v1/store/merchants/{m}/stores` (the stores
+  the member holds, all for the OWNER; a non-member gets the same 404 as an unknown merchant). Keyset pages, `pageSize`
+  1..50 (default 20), opaque `after`.
+- **Error codes** (API: renaming one is BREAKING): 409 `OWNER_CONFLICT` (the target's row was written meanwhile), 503
+  `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait ran out). An invalid user id is a 400 that never echoes it.
+- **Event** `MerchantMemberChanged` (`OutboxEventHelper.createMerchantMemberChangedOutboxEvent`, key = memberId): the
+  full snapshot after every member write, in the same transaction, `version` = the committed one. Shape (contract
+  `allOf`): ACTIVE OWNER `allStores: true`, no stores; ACTIVE MANAGER/STAFF its stores (≤ 100); REMOVED its last role,
+  no stores. Never the author (`updated_by_user_id`) and no email or name (BR-USR-07).
 
 ## Layout (`com.dotran.oms.store`)
 
@@ -31,7 +57,9 @@ Postgres DB `store`, schema `store` (owns `merchants`); files in S3. Port **8048
 | | `infrastructure/persistence/{entity,jpa}` | `@PersistenceAdapter` adapters, JPA entities, `SpringDataXxxRepository` |
 | | `infrastructure/mapper`, `cloud`, `excel`, `client`, `swagger` | Entity ↔ domain mappers; S3; Excel import reader (`ProductExcelReader`); stub clients for other services; OpenAPI groups |
 
-Areas used across packages: `merchant`, `store`, `storeconfig`, `storeproduct`, `collection`, `impex`, `orderquote`.
+Areas used across packages: `merchant`, `member`, `store`, `storeconfig`, `storeproduct`, `collection`, `impex`,
+`orderquote`. `infrastructure/security`: `SecurityConfig`. Members are persisted with plain JDBC
+(`MerchantMemberPersistenceAdapter`), not JPA.
 
 ## Logging (MDC)
 
@@ -56,15 +84,26 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
 4. **Event?** If other contexts must know: build with `OutboxEventHelper`, save with `OutboxEventRepository` **in the same transaction**. Never use a Kafka client. Topic = `eventType` (PascalCase, unique across OMS). Add the JSON Schema + row to `oms-workspace/architecture/`.
 5. **REST**: controller under `/v1/store/merchants/{merchantId}/stores/...`, request DTO with Jakarta validation, map Request → Cmd and Dto → Response in `infrastructure/rest/mapper`.
 6. **Errors**: domain exception → handler in `StoreExceptionHandler` (extends `oms-core` `GlobalExceptionHandler`); messages in `common/constants/Constants`.
-7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V11`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `store.debezium_heartbeat`
+7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V12`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `store.debezium_heartbeat`
    belongs to the connector setup (`development` repo `sql/store-outbox-cdc.sql`), has no `merchant_id` and is not managed by
    Flyway today — do not add a migration for it while that script creates it (open question 55 in oms-workspace).
 8. **Tests** (mirror the package): domain model test, service test, controller test, adapter test.
 
 ## Tests
 
-Plain JUnit 5 + Mockito (`@ExtendWith(MockitoExtension.class)`, `@Mock`/`@InjectMocks`, `@DisplayName`), no Spring context, no DB.
-Build test data with the aggregate builders. Run: `./gradlew test`.
+- **Unit** (`./gradlew test`): JUnit 5 + Mockito, no DB. Most classes need no Spring context. Exceptions:
+  `MemberSecuritySliceTest` (`@WebMvcTest` with `SecurityConfig` and `jwt()`: which paths need a token, the admin role
+  and client, the error bodies; `jwt()` bypasses the decoder, so issuer, audience and expiry are oms-core's tests),
+  `SecurityConfigPropertiesTest` (the committed `oms.security`, since the integration job is not a required check),
+  `CoreProfileConfigTest`. Contract: `MerchantMemberChangedContractTest` validates the helper's payloads (through the
+  application `ObjectMapper` and `valueToTree`, as the outbox adapter) against `src/contractTest/resources` (byte-equal
+  copies of the workspace schemas: re-copy when one changes) with networknt.
+- **Integration** (`./gradlew integrationTest`, Docker; CI job `Integration tests`): Testcontainers `postgres:16-alpine`
+  (`wal_level=logical`), Flyway into schema `store`, the JPA slice with the persistence adapters and the member services
+  (`support/PostgresIT`); the outbox is always empty, so `support/WalSlot` reads what Debezium would publish. `MemberSqlIT`
+  (V12 constraints by name), `MerchantRegistrationIT` (merchant + OWNER + event in one commit), `OwnerTransferIT` (order,
+  races, a held row → `MEMBER_BUSY`, a member insert never waits on the transfer's merchant lock, the target inserted
+  meanwhile → 409), `RepublishIT`, `EndpointAccessMatrixIT` (full application: every handler has a decided access).
 
 ## Git workflow
 
@@ -78,7 +117,9 @@ CI and releases use the pinned `coreVersion` (`gradle.properties`) from GitHub P
 change: merge it into oms-core `master` with its `version` bumped (published automatically), then bump `coreVersion` in a PR. Without `../oms-core` a local build needs
 `gpr.user`/`gpr.key` (classic token, `read:packages`) in `~/.gradle/gradle.properties`. Never merge an `-rc` pin (`core-pin` check).
 Infra from the `development` repo (Postgres with `wal_level=logical`, Kafka, Kafka Connect, LocalStack).
-`./gradlew bootRun --args='--spring.profiles.active=localdev'` → Swagger at `http://localhost:8048/swagger-ui.html`.
+`./gradlew bootRun --args='--spring.profiles.active=localdev'` → Swagger at `http://localhost:8048/swagger-ui.html`
+(Keycloak from `development` on port 8180; localdev sets `OMS_SECURITY_ISSUER_URI` / `OMS_SECURITY_JWK_SET_URI` and
+public API docs; elsewhere both are required).
 Profile `core` is always included (`spring.profiles.include` in `application.yaml`): the springdoc and AWS client settings
 (`aws.region`, `endpoint`, `access-key`, `secret-key`) come from oms-core's `application-core.yaml`, so the OpenAPI JSON is at
 `/api-docs`. A profile file wins over `application.yaml`: override those values with an environment variable or in
@@ -110,6 +151,18 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   exactly; unknown, removed, null, blank, > 100-character or NUL-containing codes → `found = false` (never a 400 for the whole store),
   read with one JPQL projection (`findSkuQuoteRows`, no aggregate loaded). No authentication exists for `/internal/**`
   yet: reachable only inside the network. "Now" comes from the `Clock` bean (`ClockConfig`).
+- **Member lock order** (every member write): the merchant row, then member rows one statement each in ascending
+  lowercase-UUID-string order (`MemberLocks`; `UUID.compareTo` is not Postgres's order), all `FOR NO KEY UPDATE`
+  (an acting member will take `FOR SHARE`). Never lock the merchant row `FOR UPDATE`: it blocks the `FOR KEY SHARE` every
+  member insert takes through its foreign key, and a transfer and an accept would deadlock. Decide on the rows **as
+  locked** (`lock(id, merchant)` returns them), never on an earlier read. Member writes set `lock_timeout` 2 s.
+- **Busy is classified by SQL state** (`MemberDbFailures`: 55P03, 40P01, 57014, `TransactionTimedOutException`), only
+  in the member services: Spring reports a Postgres lock timeout as `UncategorizedSQLException`, not
+  `CannotAcquireLockException`. Other endpoints keep their own handling.
+- **Member user ids** go through `MemberUserIds` (oms-core `UserId.isValid` plus no unpaired surrogate): order-service
+  dead-letters a snapshot with an unpaired surrogate, which oms-core's check (and so a token's `sub`) lets through.
+- `merchant_member_stores` is the **current** set only (a removed or promoted member's rows are deleted);
+  `updated_by_user_id` is the author of the last content change (a republish leaves it). No who-did-what history.
 - `InventoryServiceClient` and `PromotionServiceClient` have only stub adapters (`infrastructure/client`: `checkItemDetail` returns `null`, the promotion client is empty) and no caller — don't rely on them.
 - Debezium delivers at least once; anything consuming our events must be idempotent.
 - SKU price rule (3-letter currency stored upper-case; price ≥ 0 with ≤ 2 decimals; VND whole đồng, BR-MER-01) lives in `ProductSku.normaliseForSale()` and runs from `StoreProduct.initState()` and `addSku()`. Any new path that creates or changes SKUs must call it; `StoreProduct.replace()` (update-product) applies it to every SKU in the body, so a legacy SKU that breaks the rule must be corrected when the product is edited. Products read from the DB are not re-validated.

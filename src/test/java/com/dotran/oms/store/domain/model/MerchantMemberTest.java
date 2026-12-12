@@ -1,0 +1,98 @@
+package com.dotran.oms.store.domain.model;
+
+import com.dotran.oms.core.domain.id.MerchantId;
+import com.dotran.oms.core.domain.id.StoreId;
+import com.dotran.oms.core.domain.id.UserId;
+import com.dotran.oms.store.common.id.MerchantMemberId;
+import com.dotran.oms.store.domain.enums.MemberRole;
+import com.dotran.oms.store.domain.enums.MemberStatus;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@DisplayName("MerchantMember")
+class MerchantMemberTest {
+
+    private static final Instant T0 = Instant.parse("2026-12-12T09:00:00Z");
+    private static final Instant T1 = T0.plusSeconds(60);
+    private static final UserId LAN = UserId.of("kc-lan");
+    private static final UserId ADMIN = UserId.of("kc-admin");
+    private static final StoreId Q2 = StoreId.of(UUID.fromString("00000000-0000-0000-0000-0000000000b2"));
+    private static final StoreId Q1 = StoreId.of(UUID.fromString("00000000-0000-0000-0000-0000000000b1"));
+
+    private static MerchantMember staff(Set<StoreId> stores) {
+        return new MerchantMember(MerchantMemberId.generateId(), MerchantId.newMerchantId(), UserId.of("kc-hoa"),
+                MemberRole.STAFF, MemberStatus.ACTIVE, 3, stores, T0, T0, LAN);
+    }
+
+    @Test
+    @DisplayName("a new OWNER: version 0, ACTIVE, all stores (snapshot allStores true, no store list), by the registrant")
+    void newOwner() {
+        MerchantMember owner = MerchantMember.newOwner(MerchantId.newMerchantId(), LAN, LAN, T0);
+
+        assertThat(owner.getVersion()).isZero();
+        assertThat(owner.isActiveOwner()).isTrue();
+        assertThat(owner.allStores()).isTrue();
+        assertThat(owner.snapshotStoreIds()).isEmpty();
+        assertThat(owner.getUpdatedBy()).isEqualTo(LAN);
+    }
+
+    @Test
+    @DisplayName("remove: REMOVED, role kept, no stores, not allStores, by whom and when")
+    void remove() {
+        MerchantMember owner = MerchantMember.newOwner(MerchantId.newMerchantId(), LAN, LAN, T0);
+        MerchantMember removed = owner.remove(ADMIN, T1);
+
+        assertThat(removed.getStatus()).isEqualTo(MemberStatus.REMOVED);
+        assertThat(removed.getRole()).isEqualTo(MemberRole.OWNER);
+        assertThat(removed.allStores()).isFalse();
+        assertThat(removed.snapshotStoreIds()).isEmpty();
+        assertThat(removed.getUpdatedBy()).isEqualTo(ADMIN);
+        assertThat(removed.getUpdatedAt()).isEqualTo(T1);
+        assertThat(removed.getId()).isEqualTo(owner.getId());
+        assertThat(removed.getVersion()).isEqualTo(owner.getVersion()); // only the database moves the version
+    }
+
+    @Test
+    @DisplayName("promote a STAFF member (or a removed member) to OWNER: ACTIVE, its stores dropped")
+    void promote() {
+        MerchantMember promoted = staff(Set.of(Q1, Q2)).promoteToOwner(ADMIN, T1);
+        assertThat(promoted.isActiveOwner()).isTrue();
+        assertThat(promoted.getStoreIds()).isEmpty();
+        assertThat(promoted.allStores()).isTrue();
+
+        MerchantMember back = MerchantMember.newOwner(MerchantId.newMerchantId(), LAN, LAN, T0).remove(ADMIN, T0)
+                .promoteToOwner(ADMIN, T1);
+        assertThat(back.isActiveOwner()).isTrue();
+    }
+
+    @Test
+    @DisplayName("an ACTIVE STAFF snapshot lists its stores sorted by id string; allStores false")
+    void staffSnapshot() {
+        MerchantMember staff = staff(Set.of(Q2, Q1));
+        assertThat(staff.allStores()).isFalse();
+        assertThat(staff.snapshotStoreIds()).containsExactly(Q1, Q2);
+    }
+
+    @Test
+    @DisplayName("invariants: at most 100 stores; only an ACTIVE MANAGER/STAFF holds stores; version >= 0")
+    void invariants() {
+        Set<StoreId> many = IntStream.range(0, 101).mapToObj(i -> StoreId.of(UUID.randomUUID())).collect(Collectors.toSet());
+        assertThatThrownBy(() -> staff(many)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new MerchantMember(MerchantMemberId.generateId(), MerchantId.newMerchantId(), LAN,
+                MemberRole.OWNER, MemberStatus.ACTIVE, 0, Set.of(Q1), T0, T0, LAN))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new MerchantMember(MerchantMemberId.generateId(), MerchantId.newMerchantId(), LAN,
+                MemberRole.STAFF, MemberStatus.REMOVED, 0, Set.of(Q1), T0, T0, LAN))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> staff(Set.of()).withVersion(-1)).isInstanceOf(IllegalArgumentException.class);
+    }
+}
