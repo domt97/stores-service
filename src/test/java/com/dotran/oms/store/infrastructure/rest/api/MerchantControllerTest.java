@@ -43,7 +43,22 @@ class MerchantControllerTest {
         when(createMerchantUseCase.create(cmd)).thenReturn(dto);
         when(merchantRestMapper.toMerchantResponse(dto)).thenReturn(response);
 
-        assertThat(controller.registerMerchant(request)).isEqualTo(response);
+        assertThat(controller.registerMerchant(null, request)).isEqualTo(response);
+        org.mockito.Mockito.verify(cmd).setRegistrant(null);
+    }
+
+    @Test
+    @DisplayName("registerMerchant with a signed-in user: the user goes into the command as the registrant")
+    void registerMerchant_passesRegistrant() {
+        CreateMerchantRequest request = CreateMerchantRequest.builder().code("M001").name("Tea").build();
+        CreateMerchantCmd cmd = CreateMerchantCmd.builder().code("M001").name("Tea").build();
+        com.dotran.oms.core.domain.id.UserId user = com.dotran.oms.core.domain.id.UserId.of("kc-lan");
+        when(merchantRestMapper.fromRequestToCmd(request)).thenReturn(cmd);
+        when(createMerchantUseCase.create(cmd)).thenReturn(mock(MerchantDto.class));
+
+        controller.registerMerchant(user, request);
+
+        assertThat(cmd.getRegistrant()).isEqualTo(user);
     }
 
     @Test

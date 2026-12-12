@@ -1,0 +1,158 @@
+package com.dotran.oms.store.member;
+
+import com.dotran.oms.store.support.PostgresIT;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * The whole application: every handler has an entry in the expected access table below, so a new endpoint without a
+ * decided access fails here; the new member endpoints answer per the table (401 without a token, 404 to a non-member,
+ * 403 to a non-admin). That the existing seller endpoints answer 404 to a non-member is stores PR B (enforce).
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
+        "spring.flyway.schemas=store",
+        "spring.flyway.default-schema=store",
+        "AWS_S3_STORE_PRODUCT_BUCKET=it-store-products",
+        "OMS_SECURITY_ISSUER_URI=http://idp.test/realms/oms",
+        "OMS_SECURITY_JWK_SET_URI=http://idp.test/realms/oms/certs"
+})
+@AutoConfigureMockMvc
+@DisplayName("Endpoint access matrix")
+class EndpointAccessMatrixIT {
+
+    /** How each endpoint is reached in A1. */
+    enum Access {
+        /** Existing endpoint, /v1 OPTIONAL until stores PR B. */
+        OPTIONAL,
+        /** Needs a user token in every mode. */
+        AUTHENTICATED,
+        /** platform-admin from an oms-admin token. */
+        ADMIN,
+        /** /internal, OPEN until step 14. */
+        INTERNAL
+    }
+
+    private static final Map<String, Access> EXPECTED = new TreeMap<>(Map.ofEntries(
+            Map.entry("POST /internal/v1/store/merchants/{merchantId}/stores/{storeId}/order-quote", Access.INTERNAL),
+            Map.entry("POST /v1/store/merchants", Access.OPTIONAL),
+            Map.entry("GET /v1/store/merchants/{merchantId}", Access.OPTIONAL),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores", Access.OPTIONAL),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}", Access.OPTIONAL),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/availability", Access.OPTIONAL),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/availability/{storeAvailabilityId}/cancel",
+                    Access.OPTIONAL),
+            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/business-hours", Access.OPTIONAL),
+            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/close", Access.OPTIONAL),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/collections", Access.OPTIONAL),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/collections", Access.OPTIONAL),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/collections/{collectionId}", Access.OPTIONAL),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/collections/{collectionId}/add-products",
+                    Access.OPTIONAL),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/collections/{collectionId}/products",
+                    Access.OPTIONAL),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/collections/{collectionId}/remove-products",
+                    Access.OPTIONAL),
+            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/configs", Access.OPTIONAL),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/products", Access.OPTIONAL),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/products/import", Access.OPTIONAL),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/products/import-uploads", Access.OPTIONAL),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/products/search", Access.OPTIONAL),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/products/{productId}", Access.OPTIONAL),
+            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/products/{productId}", Access.OPTIONAL),
+            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/reopen", Access.OPTIONAL),
+            Map.entry("GET /v1/store/me/memberships", Access.AUTHENTICATED),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores", Access.AUTHENTICATED),
+            Map.entry("POST /v1/store/admin/merchants/{merchantId}/owner", Access.ADMIN),
+            Map.entry("POST /v1/store/admin/merchant-members/republish", Access.ADMIN)));
+
+    @DynamicPropertySource
+    static void datasource(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", PostgresIT::storeUrl);
+        registry.add("spring.datasource.username", () -> PostgresIT.postgres().getUsername());
+        registry.add("spring.datasource.password", () -> PostgresIT.postgres().getPassword());
+        registry.add("spring.flyway.url", PostgresIT::storeUrl);
+        registry.add("spring.flyway.user", () -> PostgresIT.postgres().getUsername());
+        registry.add("spring.flyway.password", () -> PostgresIT.postgres().getPassword());
+    }
+
+    @Autowired private MockMvc mvc;
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired @Qualifier("requestMappingHandlerMapping") private RequestMappingHandlerMapping mappings;
+
+    @Test
+    @DisplayName("every handler of the application has exactly one decided access")
+    void everyHandlerHasAnAccess() {
+        TreeSet<String> actual = new TreeSet<>();
+        for (Map.Entry<RequestMappingInfo, HandlerMethod> e : mappings.getHandlerMethods().entrySet()) {
+            if (!e.getValue().getBeanType().getPackageName().startsWith("com.dotran.oms.store")) {
+                continue; // springdoc, Boot's error controller
+            }
+            for (var method : e.getKey().getMethodsCondition().getMethods()) {
+                for (String pattern : e.getKey().getPatternValues()) {
+                    actual.add(method + " " + pattern);
+                }
+            }
+        }
+        assertThat(actual).containsExactlyInAnyOrderElementsOf(EXPECTED.keySet());
+    }
+
+    @Test
+    @DisplayName("the new endpoints: 401 without a token; 404 to a non-member; 403 to a user on the admin paths")
+    void newEndpoints() throws Exception {
+        UUID merchant = UUID.randomUUID();
+        jdbc.update("INSERT INTO merchants (id, code, name, status) VALUES (?, ?, 'x', 'ACTIVE') ON CONFLICT DO NOTHING",
+                merchant, "M" + merchant.toString().substring(0, 8).toUpperCase().replace("-", ""));
+        var user = jwt().jwt(j -> j.subject("kc-stranger").audience(List.of("oms-api")).claim("azp", "oms-gateway"));
+
+        mvc.perform(get("/v1/store/me/memberships")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/v1/store/merchants/{m}/stores", merchant)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/v1/store/me/memberships").with(user)).andExpect(status().isOk());
+        mvc.perform(get("/v1/store/merchants/{m}/stores", merchant).with(user)).andExpect(status().isNotFound());
+        mvc.perform(post("/v1/store/admin/merchant-members/republish").with(user)).andExpect(status().isForbidden());
+        mvc.perform(post("/v1/store/admin/merchants/{m}/owner", merchant).with(user)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"kc-x\"}"))
+                .andExpect(status().isForbidden());
+        var admin = jwt().jwt(j -> j.subject("kc-admin").audience(List.of("oms-api")).claim("azp", "oms-admin"))
+                .authorities(new SimpleGrantedAuthority("ROLE_platform-admin"));
+        mvc.perform(post("/v1/store/admin/merchants/{m}/owner", UUID.randomUUID()).with(admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"kc-x\"}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("the exact GET …/stores rule leaves create-store and store detail open without a token (optional mode)")
+    void neighboursOfTheStoresRuleStayOpen() throws Exception {
+        UUID merchant = UUID.randomUUID();
+        // create store: reaches validation (400), not the security chain (401)
+        mvc.perform(post("/v1/store/merchants/{m}/stores", merchant).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        // store detail: reaches the use case (404 for an unknown store), not 401
+        mvc.perform(get("/v1/store/merchants/{m}/stores/{s}", merchant, UUID.randomUUID()))
+                .andExpect(status().isNotFound());
+    }
+}

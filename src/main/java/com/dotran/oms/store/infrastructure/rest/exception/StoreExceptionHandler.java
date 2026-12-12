@@ -3,6 +3,8 @@ package com.dotran.oms.store.infrastructure.rest.exception;
 import com.dotran.oms.store.application.impex.product.ImportBusyException;
 import com.dotran.oms.store.application.impex.product.StoreImportRunningException;
 import com.dotran.oms.store.domain.exception.CollectionChangedConcurrentlyException;
+import com.dotran.oms.store.domain.exception.MemberBusyException;
+import com.dotran.oms.store.domain.exception.OwnerConflictException;
 import com.dotran.oms.store.domain.exception.ProductVersionConflictException;
 import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
 import com.dotran.oms.store.domain.exception.MerchantCodeAlreadyExistsException;
@@ -89,6 +91,38 @@ public class StoreExceptionHandler extends GlobalExceptionHandler {
                         .status(HttpStatus.SERVICE_UNAVAILABLE.value())
                         .path(request.getRequestURI())
                         .build());
+    }
+
+    /**
+     * A member write whose lock wait ran out (raised only by the member services, so no other endpoint changes): 503
+     * {@code MEMBER_BUSY} with {@code Retry-After}, WARN without a stack trace.
+     */
+    @ExceptionHandler(value = {MemberBusyException.class})
+    public ResponseEntity<ErrorResponse> memberBusy(MemberBusyException ex, HttpServletRequest request) {
+        log.warn("Member write busy: {}", ex.getCause() == null ? "-" : ex.getCause().getClass().getSimpleName());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(MemberBusyException.RETRY_AFTER_SECONDS))
+                .body(ErrorResponse.builder()
+                        .error(ex.getMessage())
+                        .code(MemberBusyException.CODE)
+                        .timestamp(Instant.now())
+                        .status(HttpStatus.SERVICE_UNAVAILABLE.value())
+                        .path(request.getRequestURI())
+                        .build());
+    }
+
+    /** An OWNER assignment lost to a concurrent membership write: 409 {@code OWNER_CONFLICT}, nothing written. */
+    @ExceptionHandler(value = {OwnerConflictException.class})
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse ownerConflict(OwnerConflictException ex, HttpServletRequest request) {
+        log.info("Owner assignment conflict");
+        return ErrorResponse.builder()
+                .error(ex.getMessage())
+                .code(OwnerConflictException.CODE)
+                .timestamp(Instant.now())
+                .status(HttpStatus.CONFLICT.value())
+                .path(request.getRequestURI())
+                .build();
     }
 
     /** This store already has an import running (BR-CAT-13): 409. Logged at WARN by the service. */

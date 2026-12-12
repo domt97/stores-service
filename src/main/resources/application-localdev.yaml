@@ -1,1 +1,6 @@
 AWS_S3_STORE_PRODUCT_BUCKET: localdev-store-products
+# Local Keycloak (development repo, realm oms).
+OMS_SECURITY_ISSUER_URI: http://localhost:8180/realms/oms
+OMS_SECURITY_JWK_SET_URI: http://localhost:8180/realms/oms/protocol/openid-connect/certs
+# Swagger UI and /api-docs without a token, local development only.
+oms.security.public-docs: true
