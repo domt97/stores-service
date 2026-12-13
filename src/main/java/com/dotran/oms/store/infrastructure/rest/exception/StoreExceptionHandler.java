@@ -3,7 +3,9 @@ package com.dotran.oms.store.infrastructure.rest.exception;
 import com.dotran.oms.store.application.impex.product.ImportBusyException;
 import com.dotran.oms.store.application.impex.product.StoreImportRunningException;
 import com.dotran.oms.store.domain.exception.CollectionChangedConcurrentlyException;
+import com.dotran.oms.store.domain.exception.MemberAccessNotFoundException;
 import com.dotran.oms.store.domain.exception.MemberBusyException;
+import com.dotran.oms.store.domain.exception.MemberConflictException;
 import com.dotran.oms.store.domain.exception.OwnerConflictException;
 import com.dotran.oms.store.domain.exception.ProductVersionConflictException;
 import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
@@ -109,6 +111,25 @@ public class StoreExceptionHandler extends GlobalExceptionHandler {
                         .status(HttpStatus.SERVICE_UNAVAILABLE.value())
                         .path(request.getRequestURI())
                         .build());
+    }
+
+    /**
+     * A 404 of the member endpoints (non-member, store not held, wrong invitation id): the usual body, logged at INFO
+     * without a stack trace so a flood of wrong ids does not fill the error log.
+     */
+    @ExceptionHandler(value = {MemberAccessNotFoundException.class})
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ErrorResponse memberAccessNotFound(MemberAccessNotFoundException ex, HttpServletRequest request) {
+        log.info("Member access 404: {}", ex.getMessage());
+        return errorResponse(HttpStatus.NOT_FOUND, ex, request);
+    }
+
+    /** A 409 of the invitation flow with its code (INVITATION_USED, …); INFO, no stack trace. */
+    @ExceptionHandler(value = {MemberConflictException.class})
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse memberConflict(MemberConflictException ex, HttpServletRequest request) {
+        log.info("Member conflict: {}", ex.getCode());
+        return errorResponse(HttpStatus.CONFLICT, ex, request);
     }
 
     /** An OWNER assignment lost to a concurrent membership write: 409 {@code OWNER_CONFLICT}, nothing written. */

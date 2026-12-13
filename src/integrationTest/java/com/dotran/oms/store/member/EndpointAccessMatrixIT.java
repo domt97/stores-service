@@ -87,6 +87,9 @@ class EndpointAccessMatrixIT {
             Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/reopen", Access.OPTIONAL),
             Map.entry("GET /v1/store/me/memberships", Access.AUTHENTICATED),
             Map.entry("GET /v1/store/merchants/{merchantId}/stores", Access.AUTHENTICATED),
+            Map.entry("POST /v1/store/merchants/{merchantId}/invitations", Access.AUTHENTICATED),
+            Map.entry("GET /v1/store/merchants/{merchantId}/invitations", Access.AUTHENTICATED),
+            Map.entry("POST /v1/store/merchants/{merchantId}/invitations/{invitationId}/revoke", Access.AUTHENTICATED),
             Map.entry("POST /v1/store/admin/merchants/{merchantId}/owner", Access.ADMIN),
             Map.entry("POST /v1/store/admin/merchant-members/republish", Access.ADMIN)));
 
@@ -142,6 +145,47 @@ class EndpointAccessMatrixIT {
         mvc.perform(post("/v1/store/admin/merchants/{m}/owner", UUID.randomUUID()).with(admin)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"kc-x\"}"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("invitations: 401 without a token, 404 to a non-member; the code reaches no log line, even at DEBUG")
+    void invitations() throws Exception {
+        UUID merchant = UUID.randomUUID();
+        jdbc.update("INSERT INTO merchants (id, code, name, status) VALUES (?, ?, 'x', 'ACTIVE')", merchant,
+                "I" + merchant.toString().substring(0, 8).toUpperCase());
+        jdbc.update("INSERT INTO merchant_members (id, merchant_id, user_id, role, status, version, created_at, "
+                + "updated_at, updated_by_user_id) VALUES (?, ?, 'kc-owner', 'OWNER', 'ACTIVE', 0, now(), now(), "
+                + "'kc-owner')", UUID.randomUUID(), merchant);
+        var owner = jwt().jwt(j -> j.subject("kc-owner").audience(List.of("oms-api")).claim("azp", "oms-gateway"));
+        var stranger = jwt().jwt(j -> j.subject("kc-stranger").audience(List.of("oms-api")).claim("azp", "oms-gateway"));
+        String body = "{\"role\":\"STAFF\",\"storeIds\":[]}";
+
+        mvc.perform(get("/v1/store/merchants/{m}/invitations", merchant)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/v1/store/merchants/{m}/invitations", merchant).with(stranger)).andExpect(status().isNotFound());
+
+        ch.qos.logback.classic.Logger root = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+                .getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        ch.qos.logback.classic.Logger web = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+                .getLogger("org.springframework.web");
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+                new ch.qos.logback.core.read.ListAppender<>();
+        ch.qos.logback.classic.Level before = web.getLevel();
+        logs.start();
+        root.addAppender(logs);
+        web.setLevel(ch.qos.logback.classic.Level.DEBUG);
+        String code;
+        try {
+            var result = mvc.perform(post("/v1/store/merchants/{m}/invitations", merchant).with(owner)
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated()).andReturn();
+            code = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.code");
+        } finally {
+            web.setLevel(before);
+            root.detachAppender(logs);
+        }
+        assertThat(code).hasSize(43);
+        assertThat(logs.list).as("Spring MVC logged the response object at DEBUG")
+                .anyMatch(e -> e.getFormattedMessage().startsWith("Writing [") && e.getFormattedMessage().contains("redacted"));
+        assertThat(logs.list).noneMatch(e -> e.getFormattedMessage().contains(code));
     }
 
     @Test

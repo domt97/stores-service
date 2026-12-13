@@ -49,6 +49,10 @@ public class MerchantMemberPersistenceAdapter implements MerchantMemberRepositor
             "SELECT id FROM merchant_members WHERE merchant_id = :merchantId AND user_id = :userId";
     private static final String LOCK_MEMBER = "SELECT " + COLUMNS + " FROM merchant_members "
             + "WHERE id = :id AND merchant_id = :merchantId FOR NO KEY UPDATE";
+    private static final String LOCK_MEMBER_SHARED = "SELECT " + COLUMNS + " FROM merchant_members "
+            + "WHERE id = :id AND merchant_id = :merchantId FOR SHARE";
+    private static final String COUNT_STORES = "SELECT count(*) FROM stores WHERE merchant_id = :merchantId "
+            + "AND id = ANY(CAST(:ids AS uuid[]))";
     private static final String STORES_OF =
             "SELECT store_id FROM merchant_member_stores WHERE member_id = :id AND merchant_id = :merchantId";
     private static final String INSERT = """
@@ -133,8 +137,30 @@ public class MerchantMemberPersistenceAdapter implements MerchantMemberRepositor
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<MerchantMember> lock(MerchantMemberId memberId, MerchantId merchantId) {
+        return lockWith(LOCK_MEMBER, memberId, merchantId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<MerchantMember> lockShared(MerchantMemberId memberId, MerchantId merchantId) {
+        return lockWith(LOCK_MEMBER_SHARED, memberId, merchantId);
+    }
+
+    @Override
+    public int countStores(MerchantId merchantId, Set<StoreId> storeIds) {
+        if (storeIds.isEmpty()) {
+            return 0;
+        }
+        Integer n = jdbc.queryForObject(COUNT_STORES, merchant(merchantId).addValue("ids",
+                "{" + String.join(",", storeIds.stream().map(s -> s.getValue().toString()).toList()) + "}"),
+                Integer.class);
+        return n == null ? 0 : n;
+    }
+
+    /** The row locked by {@code sql}, with its stores read under the lock (every writer of them locks the row first). */
+    private Optional<MerchantMember> lockWith(String sql, MerchantMemberId memberId, MerchantId merchantId) {
         MapSqlParameterSource params = merchant(merchantId).addValue("id", memberId.getValue());
-        List<MerchantMember> rows = jdbc.query(LOCK_MEMBER, params, (rs, n) -> row(rs, Set.of()));
+        List<MerchantMember> rows = jdbc.query(sql, params, (rs, n) -> row(rs, Set.of()));
         if (rows.isEmpty()) {
             return Optional.empty();
         }

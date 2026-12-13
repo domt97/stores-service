@@ -1,6 +1,7 @@
 package com.dotran.oms.store.application.repository;
 
 import com.dotran.oms.core.domain.id.MerchantId;
+import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.UserId;
 import com.dotran.oms.store.common.id.MerchantMemberId;
 import com.dotran.oms.store.domain.model.MerchantMember;
@@ -8,6 +9,7 @@ import com.dotran.oms.store.domain.model.MerchantMember;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -29,8 +31,17 @@ public interface MerchantMemberRepository {
     /** The id of the merchant's ACTIVE OWNER, if any (read after {@link #lockMerchant}). */
     Optional<MerchantMemberId> findActiveOwnerId(MerchantId merchantId);
 
-    /** The id of this user's row in this merchant, any status (read after {@link #lockMerchant}). */
+    /** The id of this user's row in this merchant, any status (ids never change and rows are never deleted). */
     Optional<MerchantMemberId> findIdByUser(MerchantId merchantId, UserId userId);
+
+    /**
+     * Locks one member row {@code FOR SHARE} (the acting member of a write, M5: conflicts with a transfer's or an edit's
+     * {@code FOR NO KEY UPDATE}, not with another actor's share) and returns it as locked, with its stores.
+     */
+    Optional<MerchantMember> lockShared(MerchantMemberId memberId, MerchantId merchantId);
+
+    /** How many of {@code storeIds} are stores of this merchant (an empty set is 0, no query). */
+    int countStores(MerchantId merchantId, Set<StoreId> storeIds);
 
     /** Locks one member row {@code FOR NO KEY UPDATE} and returns it as locked; empty when absent. */
     Optional<MerchantMember> lock(MerchantMemberId memberId, MerchantId merchantId);

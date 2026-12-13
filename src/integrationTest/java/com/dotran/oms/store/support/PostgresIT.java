@@ -91,7 +91,7 @@ public abstract class PostgresIT {
 
     @BeforeEach
     void truncate() {
-        jdbc.execute("TRUNCATE TABLE merchant_member_stores, merchant_members, outbox_events, product_collections, "
+        jdbc.execute("TRUNCATE TABLE merchant_invitation_stores, merchant_invitations, merchant_member_stores, merchant_members, outbox_events, product_collections, "
                 + "store_collections, product_images, product_skus, store_products, store_availability, "
                 + "store_business_hours, store_configs, store_addresses, stores, merchants");
     }
@@ -121,6 +121,20 @@ public abstract class PostgresIT {
                 id, merchantId, userId, role, status, version, userId);
     }
 
+    /** A store row of this merchant, returns its id. */
+    protected UUID insertStore(UUID merchantId, String code) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO stores (id, merchant_id, name, code, status) VALUES (?, ?, ?, ?, 'ACTIVE')",
+                id, merchantId, code, code);
+        return id;
+    }
+
+    /** Gives a member a store (as accept will). */
+    protected void grantStore(UUID memberId, UUID merchantId, UUID storeId) {
+        jdbc.update("INSERT INTO merchant_member_stores (member_id, store_id, merchant_id) VALUES (?, ?, ?)",
+                memberId, storeId, merchantId);
+    }
+
     @TestConfiguration
     @ComponentScan(basePackages = {
             "com.dotran.oms.store.infrastructure.persistence",
@@ -131,7 +145,11 @@ public abstract class PostgresIT {
     })
     @Import({ClockConfig.class, OutboxEventHelper.class, MdcProperties.class, MdcPropagation.class,
             CreateMerchantService.class, AssignMerchantOwnerService.class, RepublishMemberSnapshotsService.class,
-            ListMyMembershipsService.class, ListMemberStoresService.class})
+            ListMyMembershipsService.class, ListMemberStoresService.class,
+            com.dotran.oms.store.application.service.invitation.InvitationCodeGenerator.class,
+            com.dotran.oms.store.application.service.invitation.CreateInvitationService.class,
+            com.dotran.oms.store.application.service.invitation.ListInvitationsService.class,
+            com.dotran.oms.store.application.service.invitation.RevokeInvitationService.class})
     static class Config {
 
         /** As Spring Boot configures the application ObjectMapper (ISO dates, Java time). */
