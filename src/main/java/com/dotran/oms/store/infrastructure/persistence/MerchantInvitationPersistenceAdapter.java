@@ -48,6 +48,12 @@ public class MerchantInvitationPersistenceAdapter implements MerchantInvitationR
             """;
     private static final String LOCK = "SELECT " + COLUMNS + " FROM merchant_invitations "
             + "WHERE id = :id AND merchant_id = :merchantId FOR UPDATE";
+    private static final String LOCK_BY_CODE = "SELECT " + COLUMNS + " FROM merchant_invitations "
+            + "WHERE code_hash = :codeHash FOR UPDATE";
+    private static final String ACCEPT = """
+            UPDATE merchant_invitations SET status = 'ACCEPTED', accepted_by_user_id = :userId, updated_at = :now
+            WHERE id = :id AND merchant_id = :merchantId AND status = 'PENDING' AND expires_at > :now
+            """;
     private static final String REVOKE = """
             UPDATE merchant_invitations SET status = 'REVOKED', revoked_by_member_id = :revokedBy, updated_at = :now
             WHERE id = :id AND merchant_id = :merchantId AND status = 'PENDING'
@@ -106,6 +112,26 @@ public class MerchantInvitationPersistenceAdapter implements MerchantInvitationR
         }
         Set<StoreId> stores = storesOf(merchantId, List.of(invitationId)).getOrDefault(invitationId, Set.of());
         return Optional.of(rows.get(0).withStores(stores));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<MerchantInvitation> lockByCodeHash(byte[] codeHash) {
+        List<MerchantInvitation> rows = jdbc.query(LOCK_BY_CODE, new MapSqlParameterSource("codeHash", codeHash),
+                (rs, n) -> row(rs, Set.of()));
+        if (rows.isEmpty()) {
+            return Optional.empty();
+        }
+        MerchantInvitation locked = rows.get(0);
+        return Optional.of(locked.withStores(storesOf(locked.getMerchantId(), List.of(locked.getId()))
+                .getOrDefault(locked.getId(), Set.of())));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean accept(UUID invitationId, MerchantId merchantId, String userId, Instant now) {
+        return jdbc.update(ACCEPT, merchant(merchantId).addValue("id", invitationId).addValue("userId", userId)
+                .addValue("now", Timestamp.from(now))) == 1;
     }
 
     @Override

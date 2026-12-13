@@ -65,6 +65,7 @@ oms:
       - /v1/store/me/**
       - GET /v1/store/merchants/*/stores
       - /v1/store/merchants/*/invitations/**
+      - /v1/store/invitations/**
       - /v1/store/admin/**
     # Platform admins only (T9): the realm role from an oms-admin token.
     role-paths:
@@ -110,6 +111,11 @@ logging:
     correlation: "[%X] "
   level:
     root: INFO
+    # A malformed JSON body is quoted in the parse error (Jackson: "Unrecognized token '...'"), which these two log at
+    # DEBUG: an invitation code sent without quotes would reach the log. Kept at INFO even when org.springframework.web
+    # is at DEBUG (a logger's own level wins over its parent's).
+    org.springframework.web.method.HandlerMethod: INFO
+    org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver: INFO
     org:
       hibernate:
         SQL: OFF

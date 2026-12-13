@@ -22,6 +22,16 @@ public interface MerchantInvitationRepository {
     /** Inserts a PENDING invitation, its code hash and its stores. */
     void insert(MerchantInvitation invitation, byte[] codeHash);
 
+    /**
+     * Locks the invitation with this code hash {@code FOR UPDATE} (lookup and lock in one statement) and returns it
+     * with its stores. Not scoped by merchant: the code is the capability and its hash is unique; the caller scopes
+     * every later statement by the row's merchant.
+     */
+    Optional<MerchantInvitation> lockByCodeHash(byte[] codeHash);
+
+    /** PENDING and not expired → ACCEPTED by {@code userId}; true when written. */
+    boolean accept(UUID invitationId, MerchantId merchantId, String userId, Instant now);
+
     /** Locks the invitation {@code FOR UPDATE} and returns it as locked; empty when absent in this merchant. */
     Optional<MerchantInvitation> lockById(UUID invitationId, MerchantId merchantId);
 
