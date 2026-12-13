@@ -60,10 +60,11 @@ oms:
     v1-mode: OPTIONAL
     internal-mode: OPEN
     # Need a user token in every mode. GET …/stores is exact: POST …/stores (create store) and GET …/stores/{storeId}
-    # keep today's access until PR B.
+    # keep today's access until PR B. …/invitations/** also matches …/invitations itself.
     authenticated-paths:
       - /v1/store/me/**
       - GET /v1/store/merchants/*/stores
+      - /v1/store/merchants/*/invitations/**
       - /v1/store/admin/**
     # Platform admins only (T9): the realm role from an oms-admin token.
     role-paths:
@@ -77,6 +78,7 @@ app:
       fields:
         # The member path id of the member endpoints; never configure userId (oms-core sets it from the token).
         memberId: { format: uuid, sources: [path] }
+        invitationId: { format: uuid, sources: [path] }
   # Excel product import limits (BR-CAT-13); see ProductImportLimits for the meaning of each value.
   import:
     max-bytes: ${IMPORT_MAX_BYTES:5242880}

@@ -15,11 +15,11 @@ Stores (config, address, business hours, availability windows), the store's **ow
 `merchant_members`, `merchant_member_stores`, V12). Publishes `ProductCreated`, `ProductUpdated` and
 `MerchantMemberChanged`. Postgres DB `store`, schema `store` (owns `merchants`); files in S3. Port **8048**.
 
-### Members and access (ADR 0008; slice A1 of stores PR A, then A2 invitations, A3 member edit)
+### Members and access (ADR 0008; stores PR A in slices: A1 OWNER and admin, A2a invitations, A2b accept, A3 member edit)
 - **Spring Security** through oms-core 1.3.0 (`infrastructure/security/SecurityConfig`, `oms.security` in
   `application.yaml`): `/v1` **OPTIONAL** until stores PR B (no token passes as anonymous, a sent token must be valid),
-  `/internal` OPEN; `/v1/store/me/**`, `GET /v1/store/merchants/*/stores` (exact) and `/v1/store/admin/**` need a token
-  in every mode; `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
+  `/internal` OPEN; `/v1/store/me/**`, `GET /v1/store/merchants/*/stores` (exact), `/v1/store/merchants/*/invitations/**`
+  and `/v1/store/admin/**` need a token in every mode; `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
   denied (Swagger only with `oms.security.public-docs`, localdev). `@CurrentUser UserId` in controllers. No actuator yet,
   so no denial metric: the oms-core WARN per denial is the signal (D-A5).
 - **Registration** with a token makes the user the OWNER (v0) and publishes its snapshot, in the registration's
@@ -33,8 +33,19 @@ Stores (config, address, business hours, availability windows), the store's **ow
 - **Reads**: `GET /v1/store/me/memberships` (own ACTIVE memberships), `GET /v1/store/merchants/{m}/stores` (the stores
   the member holds, all for the OWNER; a non-member gets the same 404 as an unknown merchant). Keyset pages, `pageSize`
   1..50 (default 20), opaque `after`.
-- **Error codes** (API: renaming one is BREAKING): 409 `OWNER_CONFLICT` (the target's row was written meanwhile), 503
-  `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait ran out). An invalid user id is a 400 that never echoes it.
+- **Invitations** (`InvitationController`, V13 `merchant_invitations`, `merchant_invitation_stores`): `POST
+  /v1/store/merchants/{merchantId}/invitations {role, storeIds}` → 201 `{invitationId, code, expiresAt}` (`no-store`): the
+  OWNER invites a MANAGER or STAFF for any of its stores or none (U11); a MANAGER only STAFF, for ≥ 1 store it holds
+  (403 otherwise; a store it does not hold → 404 "Store not found"); STAFF 403. `GET …/invitations` (OWNER all; a MANAGER
+  only those it could create now, U15; status EXPIRED derived), `POST …/invitations/{invitationId}/revoke` (repeat =
+  nothing written; accepted → 409). 7 days, single use, ≤ 100 stores, never OWNER (`MerchantInvitation`). One predicate,
+  `MerchantInvitation.couldBeCreatedBy`, decides invite, the MANAGER's list and revoke, and accept's re-check (A2b).
+  Revoke checks the actor **before** reading the invitation, so STAFF and strangers never learn whether an id exists.
+  Accept (`POST /v1/store/invitations/accept`) comes in A2b; until then no MANAGER or STAFF member is created.
+- **Error codes** (API: renaming one is BREAKING): 409 `OWNER_CONFLICT` (the target's row was written meanwhile), 409
+  `INVITATION_USED` (revoke of an accepted invitation), 503 `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait
+  ran out). An invalid user id or request shape is a 400 that never echoes it. The member 404s ("Merchant / Store /
+  Invitation not found", `MemberAccessNotFoundException`) and the invitation 409s log at INFO without a stack trace.
 - **Event** `MerchantMemberChanged` (`OutboxEventHelper.createMerchantMemberChangedOutboxEvent`, key = memberId): the
   full snapshot after every member write, in the same transaction, `version` = the committed one. Shape (contract
   `allOf`): ACTIVE OWNER `allStores: true`, no stores; ACTIVE MANAGER/STAFF its stores (≤ 100); REMOVED its last role,
@@ -57,7 +68,7 @@ Stores (config, address, business hours, availability windows), the store's **ow
 | | `infrastructure/persistence/{entity,jpa}` | `@PersistenceAdapter` adapters, JPA entities, `SpringDataXxxRepository` |
 | | `infrastructure/mapper`, `cloud`, `excel`, `client`, `swagger` | Entity ↔ domain mappers; S3; Excel import reader (`ProductExcelReader`); stub clients for other services; OpenAPI groups |
 
-Areas used across packages: `merchant`, `member`, `store`, `storeconfig`, `storeproduct`, `collection`, `impex`,
+Areas used across packages: `merchant`, `member`, `invitation`, `store`, `storeconfig`, `storeproduct`, `collection`, `impex`,
 `orderquote`. `infrastructure/security`: `SecurityConfig`. Members are persisted with plain JDBC
 (`MerchantMemberPersistenceAdapter`), not JPA.
 
@@ -84,7 +95,7 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
 4. **Event?** If other contexts must know: build with `OutboxEventHelper`, save with `OutboxEventRepository` **in the same transaction**. Never use a Kafka client. Topic = `eventType` (PascalCase, unique across OMS). Add the JSON Schema + row to `oms-workspace/architecture/`.
 5. **REST**: controller under `/v1/store/merchants/{merchantId}/stores/...`, request DTO with Jakarta validation, map Request → Cmd and Dto → Response in `infrastructure/rest/mapper`.
 6. **Errors**: domain exception → handler in `StoreExceptionHandler` (extends `oms-core` `GlobalExceptionHandler`); messages in `common/constants/Constants`.
-7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V12`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `store.debezium_heartbeat`
+7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V13`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `store.debezium_heartbeat`
    belongs to the connector setup (`development` repo `sql/store-outbox-cdc.sql`), has no `merchant_id` and is not managed by
    Flyway today — do not add a migration for it while that script creates it (open question 55 in oms-workspace).
 8. **Tests** (mirror the package): domain model test, service test, controller test, adapter test.
@@ -103,7 +114,9 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   (`support/PostgresIT`); the outbox is always empty, so `support/WalSlot` reads what Debezium would publish. `MemberSqlIT`
   (V12 constraints by name), `MerchantRegistrationIT` (merchant + OWNER + event in one commit), `OwnerTransferIT` (order,
   races, a held row → `MEMBER_BUSY`, a member insert never waits on the transfer's merchant lock, the target inserted
-  meanwhile → 409), `RepublishIT`, `EndpointAccessMatrixIT` (full application: every handler has a decided access).
+  meanwhile → 409), `RepublishIT`, `InvitationSqlIT` (V13 by name), `InvitationWriteIT`, `InvitationListIT` (U15
+  filter, keyset, query plans), `InvitationConcurrencyIT`, `EndpointAccessMatrixIT` (full application: every handler has a
+  decided access; the invitation code reaches no log line even with `org.springframework.web` at DEBUG).
 
 ## Git workflow
 
@@ -152,10 +165,13 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   read with one JPQL projection (`findSkuQuoteRows`, no aggregate loaded). No authentication exists for `/internal/**`
   yet: reachable only inside the network. "Now" comes from the `Clock` bean (`ClockConfig`).
 - **Member lock order** (every member write): the merchant row, then member rows one statement each in ascending
-  lowercase-UUID-string order (`MemberLocks`; `UUID.compareTo` is not Postgres's order), all `FOR NO KEY UPDATE`
-  (an acting member will take `FOR SHARE`). Never lock the merchant row `FOR UPDATE`: it blocks the `FOR KEY SHARE` every
+  lowercase-UUID-string order (`MemberLocks`; `UUID.compareTo` is not Postgres's order), targets `FOR NO KEY UPDATE`,
+  the acting member `FOR SHARE` (`lockShared`: invite and revoke; it conflicts with a transfer or an edit of that member,
+  not with the same member's other invites). An invitation row is locked `FOR UPDATE` before any member row. Never lock the merchant row `FOR UPDATE`: it blocks the `FOR KEY SHARE` every
   member insert takes through its foreign key, and a transfer and an accept would deadlock. Decide on the rows **as
   locked** (`lock(id, merchant)` returns them), never on an earlier read. Member writes set `lock_timeout` 2 s.
+- **The invitation code is a bearer secret**: only its SHA-256 (of the 43-character string) is stored; it travels only in
+  a POST body or the 201; never in a path, query, log line or exception; the result objects redact `toString`.
 - **Busy is classified by SQL state** (`MemberDbFailures`: 55P03, 40P01, 57014, `TransactionTimedOutException`), only
   in the member services: Spring reports a Postgres lock timeout as `UncategorizedSQLException`, not
   `CannotAcquireLockException`. Other endpoints keep their own handling.

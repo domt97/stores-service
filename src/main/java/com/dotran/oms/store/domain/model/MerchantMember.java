@@ -87,6 +87,11 @@ public final class MerchantMember {
         return status == MemberStatus.ACTIVE && role == MemberRole.OWNER;
     }
 
+    /** True when this member holds every one of {@code stores} (the OWNER holds all of its merchant's stores). */
+    public boolean holdsAll(Set<StoreId> stores) {
+        return isActiveOwner() || storeIds.containsAll(stores);
+    }
+
     public boolean isActive() {
         return status == MemberStatus.ACTIVE;
     }
