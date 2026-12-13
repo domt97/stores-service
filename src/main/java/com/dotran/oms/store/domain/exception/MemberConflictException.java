@@ -2,12 +2,13 @@ package com.dotran.oms.store.domain.exception;
 
 import com.dotran.oms.core.exception.BusinessException;
 
-/** A 409 of the invitation flow, with its code ({@code INVITATION_USED}; A2b adds more). Logged at INFO, no stack. */
+/** A 409 of the member and invitation flows, with its code. Logged at INFO, no stack. */
 public class MemberConflictException extends BusinessException {
 
     public static final String INVITATION_USED = "INVITATION_USED";
     public static final String INVITATION_INVALID = "INVITATION_INVALID";
     public static final String ALREADY_MEMBER = "ALREADY_MEMBER";
+    public static final String MEMBER_CHANGED = "MEMBER_CHANGED";
 
     public MemberConflictException(String code, String message) {
         super(message, code);
@@ -24,5 +25,10 @@ public class MemberConflictException extends BusinessException {
 
     public static MemberConflictException alreadyMember() {
         return new MemberConflictException(ALREADY_MEMBER, "Already a member of this merchant");
+    }
+
+    /** D-A6: the edit carried a version that is no longer the member's; reload it. Never says the current version. */
+    public static MemberConflictException memberChanged() {
+        return new MemberConflictException(MEMBER_CHANGED, "The member changed, reload it");
     }
 }

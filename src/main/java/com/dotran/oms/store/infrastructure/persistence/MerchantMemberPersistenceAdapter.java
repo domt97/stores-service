@@ -110,6 +110,45 @@ public class MerchantMemberPersistenceAdapter implements MerchantMemberRepositor
             LIMIT :limit
             """;
 
+    private static final String MEMBER_PAGE_SELECT = """
+            SELECT mm.id, mm.merchant_id, mm.user_id, mm.role, mm.status, mm.version, mm.created_at, mm.updated_at,
+                   mm.updated_by_user_id,
+                   ARRAY(SELECT ms.store_id FROM merchant_member_stores ms
+                         WHERE ms.merchant_id = :merchantId AND ms.member_id = mm.id
+                         ORDER BY CAST(ms.store_id AS text)) AS store_ids
+            FROM merchant_members mm
+            WHERE mm.merchant_id = :merchantId AND mm.status = 'ACTIVE'
+              AND (CAST(:after AS uuid) IS NULL OR mm.id > CAST(:after AS uuid))
+            """;
+    /** Public for the query-plan test (MemberListIT): EXPLAIN runs on this exact text. */
+    public static final String PAGE_MEMBERS_OWNER = MEMBER_PAGE_SELECT + """
+              AND EXISTS (SELECT 1 FROM merchant_members a
+                          WHERE a.id = :self AND a.merchant_id = :merchantId AND a.status = 'ACTIVE'
+                            AND a.role = 'OWNER')
+            ORDER BY mm.id
+            LIMIT :limit
+            """;
+    /**
+     * Itself, and the STAFF with at least one store, every one held by the MANAGER (the SQL of
+     * {@code MerchantMember.canBeHandledBy}). Public for the query-plan test (MemberListIT).
+     */
+    public static final String PAGE_MEMBERS_MANAGER = MEMBER_PAGE_SELECT + """
+              AND EXISTS (SELECT 1 FROM merchant_members a
+                          WHERE a.id = :self AND a.merchant_id = :merchantId AND a.status = 'ACTIVE'
+                            AND a.role = 'MANAGER')
+              AND (mm.id = :self
+                   OR (mm.role = 'STAFF'
+                       AND EXISTS (SELECT 1 FROM merchant_member_stores s
+                                   WHERE s.merchant_id = :merchantId AND s.member_id = mm.id)
+                       AND NOT EXISTS (SELECT 1 FROM merchant_member_stores s
+                                       WHERE s.merchant_id = :merchantId AND s.member_id = mm.id
+                                         AND NOT EXISTS (SELECT 1 FROM merchant_member_stores h
+                                                         WHERE h.merchant_id = :merchantId AND h.member_id = :self
+                                                           AND h.store_id = s.store_id))))
+            ORDER BY mm.id
+            LIMIT :limit
+            """;
+
     private final NamedParameterJdbcTemplate jdbc;
 
     @Override
@@ -259,6 +298,27 @@ public class MerchantMemberPersistenceAdapter implements MerchantMemberRepositor
         String sql = member.allStores() ? PAGE_ALL_STORES : PAGE_MEMBER_STORES;
         return jdbc.query(sql, params, (rs, n) -> new StoreSummary(rs.getObject(1, UUID.class), rs.getString(2),
                 rs.getString(3), rs.getString(4)));
+    }
+
+    @Override
+    public List<MerchantMember> pageMembers(MerchantMember actor, UUID afterId, int limit) {
+        if (!actor.isActive() || actor.getRole() == MemberRole.STAFF) {
+            return List.of();
+        }
+        String sql = actor.getRole() == MemberRole.OWNER ? PAGE_MEMBERS_OWNER : PAGE_MEMBERS_MANAGER;
+        return jdbc.query(sql, merchant(actor.getMerchantId())
+                        .addValue("self", actor.getId().getValue())
+                        .addValue("after", afterId)
+                        .addValue("limit", limit),
+                (rs, n) -> row(rs, storeIds(rs.getArray("store_ids"))));
+    }
+
+    private static Set<StoreId> storeIds(java.sql.Array array) throws SQLException {
+        Set<StoreId> stores = new HashSet<>();
+        for (Object id : (Object[]) array.getArray()) {
+            stores.add(StoreId.of((UUID) id));
+        }
+        return stores;
     }
 
     private static MapSqlParameterSource merchant(MerchantId merchantId) {

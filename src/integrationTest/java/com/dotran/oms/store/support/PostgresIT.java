@@ -129,6 +129,13 @@ public abstract class PostgresIT {
         return id;
     }
 
+    /** A TransactionTemplate with a 10 s deadline, for holding a real service's transaction open in a race test. */
+    protected org.springframework.transaction.support.TransactionTemplate holding() {
+        TransactionTemplate held = new TransactionTemplate(tx.getTransactionManager());
+        held.setTimeout(10);
+        return held;
+    }
+
     /** Gives a member a store (as accept will). */
     protected void grantStore(UUID memberId, UUID merchantId, UUID storeId) {
         jdbc.update("INSERT INTO merchant_member_stores (member_id, store_id, merchant_id) VALUES (?, ?, ?)",
@@ -150,7 +157,10 @@ public abstract class PostgresIT {
             com.dotran.oms.store.application.service.invitation.CreateInvitationService.class,
             com.dotran.oms.store.application.service.invitation.ListInvitationsService.class,
             com.dotran.oms.store.application.service.invitation.RevokeInvitationService.class,
-            com.dotran.oms.store.application.service.invitation.AcceptInvitationService.class})
+            com.dotran.oms.store.application.service.invitation.AcceptInvitationService.class,
+            com.dotran.oms.store.application.service.member.ListMembersService.class,
+            com.dotran.oms.store.application.service.member.EditMemberService.class,
+            com.dotran.oms.store.application.service.member.RemoveMemberService.class})
     static class Config {
 
         /** As Spring Boot configures the application ObjectMapper (ISO dates, Java time). */

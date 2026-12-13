@@ -82,6 +82,13 @@ public interface MerchantMemberRepository {
      */
     List<StoreSummary> pageStores(MerchantMember member, UUID afterStoreId, int limit);
 
+    /**
+     * The ACTIVE members {@code actor} may see (U15, {@link MerchantMember#isListedFor}), by id after {@code afterId}, each
+     * with its stores read in the same statement: all for an ACTIVE OWNER; itself and the STAFF whose stores (at least
+     * one) it all holds for an ACTIVE MANAGER. Empty when the actor is no longer an ACTIVE OWNER or MANAGER.
+     */
+    List<MerchantMember> pageMembers(MerchantMember actor, UUID afterId, int limit);
+
     record StoreSummary(UUID storeId, String code, String name, String status) {
     }
 

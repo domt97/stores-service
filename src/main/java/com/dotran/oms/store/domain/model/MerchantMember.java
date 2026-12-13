@@ -106,6 +106,48 @@ public final class MerchantMember {
                 createdAt, now, by);
     }
 
+    /**
+     * An edit of a MANAGER or STAFF member by the OWNER or a MANAGER (U1 f/g/h): new role and stores, same id. Only an
+     * ACTIVE MANAGER or STAFF member is edited (an edit never reactivates, U1 c) and never into an OWNER (U1 i).
+     */
+    public MerchantMember edit(MemberRole newRole, Set<StoreId> stores, UserId by, Instant now) {
+        requireInvitedRole(newRole);
+        if (status != MemberStatus.ACTIVE || role == MemberRole.OWNER) {
+            throw new IllegalStateException("only an ACTIVE MANAGER or STAFF member is edited");
+        }
+        return new MerchantMember(id, merchantId, userId, newRole, MemberStatus.ACTIVE, version, stores, createdAt, now,
+                by);
+    }
+
+    /**
+     * Whether {@code actor} may edit or remove this member (U1 f/g/h, U11): both of one merchant; this member ACTIVE, not
+     * the OWNER and not the actor; the actor an ACTIVE OWNER, or an ACTIVE MANAGER and this member STAFF with at least one
+     * store, every one held by the actor.
+     */
+    public boolean canBeHandledBy(MerchantMember actor) {
+        if (!merchantId.equals(actor.merchantId) || !isActive() || role == MemberRole.OWNER || id.equals(actor.id)
+                || !actor.isActive()) {
+            return false;
+        }
+        if (actor.role == MemberRole.OWNER) {
+            return true;
+        }
+        return actor.role == MemberRole.MANAGER && role == MemberRole.STAFF && !storeIds.isEmpty()
+                && actor.holdsAll(storeIds);
+    }
+
+    /**
+     * Whether this member is in {@code actor}'s member list (U15): ACTIVE, of the actor's merchant, and the actor is the
+     * OWNER, or this member is the actor itself, or the actor may handle it. Assumes an ACTIVE OWNER or MANAGER actor
+     * (STAFF is refused before any list is read); the list SQL is tested against this predicate.
+     */
+    public boolean isListedFor(MerchantMember actor) {
+        if (!merchantId.equals(actor.merchantId) || !isActive()) {
+            return false;
+        }
+        return actor.isActiveOwner() || id.equals(actor.id) || canBeHandledBy(actor);
+    }
+
     /** The same member with the version the database wrote. */
     public MerchantMember withVersion(long newVersion) {
         return new MerchantMember(id, merchantId, userId, role, status, newVersion, storeIds, createdAt, updatedAt,

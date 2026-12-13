@@ -60,11 +60,12 @@ oms:
     v1-mode: OPTIONAL
     internal-mode: OPEN
     # Need a user token in every mode. GET …/stores is exact: POST …/stores (create store) and GET …/stores/{storeId}
-    # keep today's access until PR B. …/invitations/** also matches …/invitations itself.
+    # keep today's access until PR B. …/invitations/** and …/members/** also match …/invitations and …/members.
     authenticated-paths:
       - /v1/store/me/**
       - GET /v1/store/merchants/*/stores
       - /v1/store/merchants/*/invitations/**
+      - /v1/store/merchants/*/members/**
       - /v1/store/invitations/**
       - /v1/store/admin/**
     # Platform admins only (T9): the realm role from an oms-admin token.
