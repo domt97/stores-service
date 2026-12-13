@@ -83,6 +83,25 @@ class MerchantMemberChangedContractTest {
     }
 
     @Test
+    @DisplayName("A2b shapes: an ACTIVE STAFF with no stores, an ex-OWNER rejoined as MANAGER (v+1)")
+    void acceptShapes() throws Exception {
+        MerchantMember staff = MerchantMember.newMember(M, UserId.of("kc-hoa"), MemberRole.STAFF, Set.of(),
+                UserId.of("kc-hoa"), T0);
+        MerchantMember rejoined = member(MemberRole.OWNER, MemberStatus.REMOVED, Set.of())
+                .rejoin(MemberRole.MANAGER, Set.of(Q2, Q1), UserId.of("kc-7f3a"), T0).withVersion(4);
+        for (MerchantMember m : new MerchantMember[]{staff, rejoined}) {
+            JsonNode json = published(helper.createMerchantMemberChangedOutboxEvent(m, m.getVersion()));
+            assertThat(ContractSchemas.validate("MerchantMemberChanged", json)).as(json.toString()).isEmpty();
+            assertThat(json.get("allStores").booleanValue()).isFalse();
+            assertThat(json.get("status").asText()).isEqualTo("ACTIVE");
+        }
+        JsonNode r = published(helper.createMerchantMemberChangedOutboxEvent(rejoined, 4));
+        assertThat(r.get("role").asText()).isEqualTo("MANAGER");
+        assertThat(r.get("version").asLong()).isEqualTo(4);
+        assertThat(r.get("storeIds").toString()).isEqualTo("[\"" + Q1.getValue() + "\",\"" + Q2.getValue() + "\"]");
+    }
+
+    @Test
     @DisplayName("the schema refuses the shapes the consumer would dead-letter")
     void negative() throws Exception {
         JsonNode owner = published(helper.createMerchantMemberChangedOutboxEvent(

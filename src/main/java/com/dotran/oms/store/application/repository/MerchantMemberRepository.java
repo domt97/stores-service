@@ -61,6 +61,9 @@ public interface MerchantMemberRepository {
     /** Bumps only {@code version} and {@code updated_at} (republish): returns the new version, or empty on a miss. */
     Optional<Long> bumpVersion(MerchantMemberId memberId, MerchantId merchantId, long expectedVersion);
 
+    /** Inserts the member's {@code merchant_member_stores} rows (none for an empty set: no statement). */
+    void insertStores(MerchantMember member);
+
     /** Deletes the member's {@code merchant_member_stores} rows (a removed or promoted member holds none). */
     void deleteStores(MerchantMemberId memberId, MerchantId merchantId);
 

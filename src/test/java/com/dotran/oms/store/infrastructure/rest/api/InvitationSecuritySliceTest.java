@@ -45,7 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * token even in OPTIONAL mode; the error codes and bodies. That STAFF and strangers never lock an invitation is proven in
  * the service test and against Postgres, not here.
  */
-@WebMvcTest(controllers = InvitationController.class, properties = {
+@WebMvcTest(controllers = {InvitationController.class, InvitationAcceptController.class}, properties = {
         "oms.security.issuer-uri=http://idp.test/realms/oms",
         "oms.security.jwk-set-uri=http://idp.test/realms/oms/certs"
 })
@@ -61,6 +61,7 @@ class InvitationSecuritySliceTest {
     @MockBean private CreateInvitationUseCase create;
     @MockBean private ListInvitationsUseCase list;
     @MockBean private RevokeInvitationUseCase revoke;
+    @MockBean private com.dotran.oms.store.application.usecase.invitation.AcceptInvitationUseCase accept;
 
     private static JwtRequestPostProcessor user() {
         return jwt().jwt(j -> j.subject("kc-lan").audience(List.of("oms-api")).claim("azp", "oms-gateway"));
@@ -77,6 +78,31 @@ class InvitationSecuritySliceTest {
                 .content(body("STAFF", "[]"))).andExpect(status().isUnauthorized());
         mvc.perform(get("/v1/store/merchants/{m}/invitations", M)).andExpect(status().isUnauthorized());
         mvc.perform(post("/v1/store/merchants/{m}/invitations/{i}/revoke", M, I)).andExpect(status().isUnauthorized());
+        mvc.perform(post("/v1/store/invitations/accept").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"code\":\"" + CODE + "\"}")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("accept: 200 with the membership (never the code); 409 codes; the command carries the token's user")
+    void accepting() throws Exception {
+        UUID member = UUID.randomUUID();
+        when(accept.accept(any())).thenReturn(new com.dotran.oms.store.application.dto.invitation.AcceptedInvitationDto(
+                member, M, "STAFF", List.of()))
+                .thenThrow(MemberConflictException.invitationInvalid())
+                .thenThrow(MemberConflictException.alreadyMember());
+        var call = post("/v1/store/invitations/accept").with(user()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"code\":\"" + CODE + "\"}");
+
+        var ok = mvc.perform(call).andExpect(status().isOk()).andExpect(jsonPath("$.memberId").value(member.toString()))
+                .andReturn();
+        assertThat(ok.getResponse().getContentAsString()).doesNotContain(CODE);
+        mvc.perform(call).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVITATION_INVALID"));
+        mvc.perform(call).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ALREADY_MEMBER"));
+        ArgumentCaptor<com.dotran.oms.store.application.command.invitation.AcceptInvitationCmd> cmd =
+                ArgumentCaptor.forClass(com.dotran.oms.store.application.command.invitation.AcceptInvitationCmd.class);
+        verify(accept, org.mockito.Mockito.times(3)).accept(cmd.capture());
+        assertThat(cmd.getValue().user()).isEqualTo(UserId.of("kc-lan"));
+        assertThat(cmd.getValue().code()).isEqualTo(CODE);
     }
 
     @Test

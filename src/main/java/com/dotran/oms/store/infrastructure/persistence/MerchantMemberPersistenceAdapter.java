@@ -72,6 +72,10 @@ public class MerchantMemberPersistenceAdapter implements MerchantMemberRepositor
             WHERE id = :id AND merchant_id = :merchantId AND version = :version
             RETURNING version
             """;
+    private static final String INSERT_STORES = """
+            INSERT INTO merchant_member_stores (member_id, store_id, merchant_id)
+            SELECT :id, s, :merchantId FROM unnest(CAST(:storeIds AS uuid[])) AS s
+            """;
     private static final String DELETE_STORES =
             "DELETE FROM merchant_member_stores WHERE member_id = :id AND merchant_id = :merchantId";
     private static final String ACTIVE_BY_USER = "SELECT " + COLUMNS + " FROM merchant_members "
@@ -201,6 +205,17 @@ public class MerchantMemberPersistenceAdapter implements MerchantMemberRepositor
     public Optional<Long> bumpVersion(MerchantMemberId memberId, MerchantId merchantId, long expectedVersion) {
         return jdbc.queryForList(BUMP, merchant(merchantId).addValue("id", memberId.getValue())
                 .addValue("version", expectedVersion), Long.class).stream().findFirst();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void insertStores(MerchantMember member) {
+        if (member.getStoreIds().isEmpty()) {
+            return;
+        }
+        jdbc.update(INSERT_STORES, merchant(member.getMerchantId()).addValue("id", member.getId().getValue())
+                .addValue("storeIds", "{" + String.join(",", member.getStoreIds().stream()
+                        .map(s -> s.getValue().toString()).toList()) + "}"));
     }
 
     @Override

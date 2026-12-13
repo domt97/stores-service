@@ -83,6 +83,35 @@ class MerchantMemberTest {
     }
 
     @Test
+    @DisplayName("newMember: ACTIVE MANAGER/STAFF v0 with the invitation's stores; never an OWNER")
+    void newMember() {
+        MerchantMember hoa = MerchantMember.newMember(MerchantId.newMerchantId(), UserId.of("kc-hoa"), MemberRole.STAFF,
+                Set.of(Q1), UserId.of("kc-hoa"), T0);
+        assertThat(hoa.isActive()).isTrue();
+        assertThat(hoa.getVersion()).isZero();
+        assertThat(hoa.getStoreIds()).containsExactly(Q1);
+        assertThat(hoa.allStores()).isFalse();
+        assertThatThrownBy(() -> MerchantMember.newMember(MerchantId.newMerchantId(), LAN, MemberRole.OWNER, Set.of(),
+                LAN, T0)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("rejoin: only from REMOVED; same id and createdAt; an ex-OWNER may return as MANAGER; never as OWNER")
+    void rejoin() {
+        MerchantMember exOwner = MerchantMember.newOwner(MerchantId.newMerchantId(), LAN, LAN, T0).remove(ADMIN, T0);
+        MerchantMember back = exOwner.rejoin(MemberRole.MANAGER, Set.of(Q1, Q2), LAN, T1);
+        assertThat(back.getId()).isEqualTo(exOwner.getId());
+        assertThat(back.getCreatedAt()).isEqualTo(T0);
+        assertThat(back.getRole()).isEqualTo(MemberRole.MANAGER);
+        assertThat(back.isActive()).isTrue();
+        assertThat(back.getStoreIds()).containsExactlyInAnyOrder(Q1, Q2);
+        assertThat(back.getUpdatedBy()).isEqualTo(LAN);
+        assertThatThrownBy(() -> exOwner.rejoin(MemberRole.OWNER, Set.of(), LAN, T1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> back.rejoin(MemberRole.STAFF, Set.of(), LAN, T1)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     @DisplayName("invariants: at most 100 stores; only an ACTIVE MANAGER/STAFF holds stores; version >= 0")
     void invariants() {
         Set<StoreId> many = IntStream.range(0, 101).mapToObj(i -> StoreId.of(UUID.randomUUID())).collect(Collectors.toSet());

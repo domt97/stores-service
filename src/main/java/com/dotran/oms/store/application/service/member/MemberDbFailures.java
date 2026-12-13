@@ -2,6 +2,7 @@ package com.dotran.oms.store.application.service.member;
 
 import com.dotran.oms.store.domain.exception.MemberBusyException;
 import lombok.experimental.UtilityClass;
+import org.postgresql.util.PSQLException;
 import org.springframework.transaction.TransactionTimedOutException;
 
 import java.sql.SQLException;
@@ -34,6 +35,24 @@ public class MemberDbFailures {
     /** {@code exception} as a {@link MemberBusyException} when it is busy; otherwise unchanged. */
     public static RuntimeException translate(RuntimeException exception) {
         return isBusy(exception) ? new MemberBusyException(exception) : exception;
+    }
+
+    /**
+     * True when {@code exception} is a unique-key violation (23505) of exactly {@code constraint}: read from the Postgres
+     * error's fields (pgjdbc {@code ServerErrorMessage.getConstraint()}), never from the message text.
+     */
+    public static boolean isUniqueViolation(Throwable exception, String constraint) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof PSQLException psql && "23505".equals(psql.getSQLState())
+                    && psql.getServerErrorMessage() != null
+                    && constraint.equals(psql.getServerErrorMessage().getConstraint())) {
+                return true;
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+        return false;
     }
 
     /** True when {@code exception} is a unique-key violation (23505) anywhere in its chain. */

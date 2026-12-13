@@ -36,7 +36,7 @@ class SecurityConfigPropertiesTest {
         assertThat(p.getInternalMode()).isEqualTo(OmsSecurityProperties.InternalMode.OPEN);
         assertThat(p.getAuthenticatedPaths()).containsExactlyInAnyOrder(
                 "/v1/store/me/**", "GET /v1/store/merchants/*/stores", "/v1/store/merchants/*/invitations/**",
-                "/v1/store/admin/**");
+                "/v1/store/invitations/**", "/v1/store/admin/**");
         assertThat(p.getRolePaths()).singleElement().satisfies(r -> {
             assertThat(r.getPattern()).isEqualTo("/v1/store/admin/**");
             assertThat(r.getRole()).isEqualTo("platform-admin");

@@ -18,8 +18,8 @@ Stores (config, address, business hours, availability windows), the store's **ow
 ### Members and access (ADR 0008; stores PR A in slices: A1 OWNER and admin, A2a invitations, A2b accept, A3 member edit)
 - **Spring Security** through oms-core 1.3.0 (`infrastructure/security/SecurityConfig`, `oms.security` in
   `application.yaml`): `/v1` **OPTIONAL** until stores PR B (no token passes as anonymous, a sent token must be valid),
-  `/internal` OPEN; `/v1/store/me/**`, `GET /v1/store/merchants/*/stores` (exact), `/v1/store/merchants/*/invitations/**`
-  and `/v1/store/admin/**` need a token in every mode; `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
+  `/internal` OPEN; `/v1/store/me/**`, `GET /v1/store/merchants/*/stores` (exact), `/v1/store/merchants/*/invitations/**`,
+  `/v1/store/invitations/**` and `/v1/store/admin/**` need a token in every mode; `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
   denied (Swagger only with `oms.security.public-docs`, localdev). `@CurrentUser UserId` in controllers. No actuator yet,
   so no denial metric: the oms-core WARN per denial is the signal (D-A5).
 - **Registration** with a token makes the user the OWNER (v0) and publishes its snapshot, in the registration's
@@ -41,9 +41,17 @@ Stores (config, address, business hours, availability windows), the store's **ow
   nothing written; accepted → 409). 7 days, single use, ≤ 100 stores, never OWNER (`MerchantInvitation`). One predicate,
   `MerchantInvitation.couldBeCreatedBy`, decides invite, the MANAGER's list and revoke, and accept's re-check (A2b).
   Revoke checks the actor **before** reading the invitation, so STAFF and strangers never learn whether an id exists.
-  Accept (`POST /v1/store/invitations/accept`) comes in A2b; until then no MANAGER or STAFF member is created.
+  **Accept** `POST /v1/store/invitations/accept {code}` (`InvitationAcceptController`; no merchant in the path: the code
+  names it, master plan §3): the invitation by its code hash `FOR UPDATE` → status (accepted → 409 `INVITATION_USED`, also
+  on a retry; revoked, expired or unknown → 404) → the creator `FOR SHARE` and the accepter `FOR NO KEY UPDATE` in
+  `MemberLocks.plan` order (one row in the stronger mode when they are the same) → U12 on the locked creator (409
+  `INVITATION_INVALID`) → the accepter: ACTIVE → 409 `ALREADY_MEMBER`; REMOVED → rejoins (same id, v+1, the invitation's
+  role, e.g. an ex-OWNER as MANAGER); none → a new member v0 (a concurrent insert's 23505 on
+  `uk_merchant_members_merchant_user` → `ALREADY_MEMBER`) → its stores → its snapshot → the invitation ACCEPTED. A refusal
+  writes nothing; the invitation stays PENDING.
 - **Error codes** (API: renaming one is BREAKING): 409 `OWNER_CONFLICT` (the target's row was written meanwhile), 409
-  `INVITATION_USED` (revoke of an accepted invitation), 503 `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait
+  `INVITATION_USED` (an accepted invitation: revoke, or accept again), 409 `INVITATION_INVALID` (U12 at accept), 409
+  `ALREADY_MEMBER` (accept by an active member), 503 `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait
   ran out). An invalid user id or request shape is a 400 that never echoes it. The member 404s ("Merchant / Store /
   Invitation not found", `MemberAccessNotFoundException`) and the invitation 409s log at INFO without a stack trace.
 - **Event** `MerchantMemberChanged` (`OutboxEventHelper.createMerchantMemberChangedOutboxEvent`, key = memberId): the
@@ -115,7 +123,9 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   (V12 constraints by name), `MerchantRegistrationIT` (merchant + OWNER + event in one commit), `OwnerTransferIT` (order,
   races, a held row → `MEMBER_BUSY`, a member insert never waits on the transfer's merchant lock, the target inserted
   meanwhile → 409), `RepublishIT`, `InvitationSqlIT` (V13 by name), `InvitationWriteIT`, `InvitationListIT` (U15
-  filter, keyset, query plans), `InvitationConcurrencyIT`, `EndpointAccessMatrixIT` (full application: every handler has a
+  filter, keyset, query plans), `InvitationConcurrencyIT`, `InvitationAcceptIT` (every accept case, the snapshot's
+  contents in the WAL), `InvitationAcceptRaceIT` (one code twice, one user twice, accept vs revoke, the creator removed or
+  shrunk while the accept waits, swapped accepts in both id orders, republish, busy), `EndpointAccessMatrixIT` (full application: every handler has a
   decided access; the invitation code reaches no log line even with `org.springframework.web` at DEBUG).
 
 ## Git workflow
@@ -171,7 +181,14 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   member insert takes through its foreign key, and a transfer and an accept would deadlock. Decide on the rows **as
   locked** (`lock(id, merchant)` returns them), never on an earlier read. Member writes set `lock_timeout` 2 s.
 - **The invitation code is a bearer secret**: only its SHA-256 (of the 43-character string) is stored; it travels only in
-  a POST body or the 201; never in a path, query, log line or exception; the result objects redact `toString`.
+  a POST body or the 201; never in a path, query, log line or exception; the request, command and result objects redact
+  `toString` (Spring MVC logs them at DEBUG). Its shape is checked by `InvitationCode.parse` only, never Bean Validation
+  (a failed `@Valid` logs the rejected value). A malformed body is quoted in Jackson's parse error ("Unrecognized token
+  '…'"), which `HandlerMethod` and `ExceptionHandlerExceptionResolver` log at DEBUG: `application.yaml` keeps both at INFO,
+  also when `org.springframework.web` is at DEBUG. Never lower them (`EndpointAccessMatrixIT` sends an unquoted code).
+- **Transfer, edit and remove never lock an invitation**: accept and revoke lock the invitation before any member row,
+  so a writer that locks member rows and then an invitation could deadlock with them. A future "remove a member and
+  revoke its invitations" must lock the invitations first.
 - **Busy is classified by SQL state** (`MemberDbFailures`: 55P03, 40P01, 57014, `TransactionTimedOutException`), only
   in the member services: Spring reports a Postgres lock timeout as `UncategorizedSQLException`, not
   `CannotAcquireLockException`. Other endpoints keep their own handling.

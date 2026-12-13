@@ -48,6 +48,34 @@ class MemberHelpersTest {
     }
 
     @Test
+    @DisplayName("MemberLocks.plan: lock order, one entry per row, a row named twice gets the stronger mode")
+    void lockPlan() {
+        MerchantMemberId high = MerchantMemberId.of(UUID.fromString("80000000-0000-0000-0000-000000000000"));
+        MerchantMemberId low = MerchantMemberId.of(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        java.util.Map<MerchantMemberId, MemberLocks.Mode> wanted = new java.util.HashMap<>();
+        wanted.put(high, MemberLocks.Mode.SHARE);
+        wanted.put(low, MemberLocks.Mode.NO_KEY_UPDATE);
+        assertThat(MemberLocks.plan(wanted)).containsExactly(new MemberLocks.Lock(low, MemberLocks.Mode.NO_KEY_UPDATE),
+                new MemberLocks.Lock(high, MemberLocks.Mode.SHARE));
+        java.util.Map<MerchantMemberId, MemberLocks.Mode> one = new java.util.HashMap<>();
+        one.put(low, MemberLocks.Mode.SHARE);
+        one.merge(low, MemberLocks.Mode.NO_KEY_UPDATE, (a, b) -> MemberLocks.Mode.NO_KEY_UPDATE);
+        assertThat(MemberLocks.plan(one)).containsExactly(new MemberLocks.Lock(low, MemberLocks.Mode.NO_KEY_UPDATE));
+    }
+
+    @Test
+    @DisplayName("isUniqueViolation by constraint: read from the Postgres error fields, not the message")
+    void uniqueByConstraint() {
+        RuntimeException member = new DataIntegrityViolationException("x", com.dotran.oms.store.support.PgErrors.uniqueViolation("uk_merchant_members_merchant_user"));
+        RuntimeException other = new DataIntegrityViolationException("x", com.dotran.oms.store.support.PgErrors.uniqueViolation("uk_merchant_invitations_code_hash"));
+        assertThat(MemberDbFailures.isUniqueViolation(member, "uk_merchant_members_merchant_user")).isTrue();
+        assertThat(MemberDbFailures.isUniqueViolation(other, "uk_merchant_members_merchant_user")).isFalse();
+        RuntimeException textOnly = new DataIntegrityViolationException("x",
+                new SQLException("uk_merchant_members_merchant_user", "23505"));
+        assertThat(MemberDbFailures.isUniqueViolation(textOnly, "uk_merchant_members_merchant_user")).isFalse();
+    }
+
+    @Test
     @DisplayName("MemberDbFailures: lock timeout, deadlock, statement cancel and transaction timeout are busy; others not")
     void busy() {
         for (String state : List.of("55P03", "40P01", "57014")) {

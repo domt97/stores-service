@@ -149,7 +149,8 @@ public abstract class PostgresIT {
             com.dotran.oms.store.application.service.invitation.InvitationCodeGenerator.class,
             com.dotran.oms.store.application.service.invitation.CreateInvitationService.class,
             com.dotran.oms.store.application.service.invitation.ListInvitationsService.class,
-            com.dotran.oms.store.application.service.invitation.RevokeInvitationService.class})
+            com.dotran.oms.store.application.service.invitation.RevokeInvitationService.class,
+            com.dotran.oms.store.application.service.invitation.AcceptInvitationService.class})
     static class Config {
 
         /** As Spring Boot configures the application ObjectMapper (ISO dates, Java time). */

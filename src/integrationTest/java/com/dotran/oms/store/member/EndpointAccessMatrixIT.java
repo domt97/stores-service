@@ -90,6 +90,7 @@ class EndpointAccessMatrixIT {
             Map.entry("POST /v1/store/merchants/{merchantId}/invitations", Access.AUTHENTICATED),
             Map.entry("GET /v1/store/merchants/{merchantId}/invitations", Access.AUTHENTICATED),
             Map.entry("POST /v1/store/merchants/{merchantId}/invitations/{invitationId}/revoke", Access.AUTHENTICATED),
+            Map.entry("POST /v1/store/invitations/accept", Access.AUTHENTICATED),
             Map.entry("POST /v1/store/admin/merchants/{merchantId}/owner", Access.ADMIN),
             Map.entry("POST /v1/store/admin/merchant-members/republish", Access.ADMIN)));
 
@@ -186,6 +187,34 @@ class EndpointAccessMatrixIT {
         assertThat(logs.list).as("Spring MVC logged the response object at DEBUG")
                 .anyMatch(e -> e.getFormattedMessage().startsWith("Writing [") && e.getFormattedMessage().contains("redacted"));
         assertThat(logs.list).noneMatch(e -> e.getFormattedMessage().contains(code));
+        // accept with the code: the request object is logged at DEBUG ("Read ... to [...]") — redacted; malformed bodies
+        // holding a code (quoted, or unquoted: Jackson quotes the bad token) reach no log line (application.yaml keeps
+        // HandlerMethod and ExceptionHandlerExceptionResolver at INFO)
+        var hoa = jwt().jwt(j -> j.subject("kc-hoa").audience(List.of("oms-api")).claim("azp", "oms-gateway"));
+        String fakeCode = "Z".repeat(43);
+        logs.list.clear();
+        root.addAppender(logs);
+        web.setLevel(ch.qos.logback.classic.Level.DEBUG);
+        try {
+            mvc.perform(post("/v1/store/invitations/accept").with(hoa).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"code\":\"" + code + "\"}")).andExpect(status().isOk());
+            mvc.perform(post("/v1/store/invitations/accept").with(hoa).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"code\":\"" + fakeCode + "\", broken")).andExpect(status().isBadRequest());
+            mvc.perform(post("/v1/store/invitations/accept").with(hoa).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"code\":" + fakeCode + "}")).andExpect(status().isBadRequest());
+
+        } finally {
+            web.setLevel(before);
+            root.detachAppender(logs);
+        }
+        assertThat(logs.list).as("the request object was logged, redacted")
+                .anyMatch(e -> e.getFormattedMessage().startsWith("Read ") && e.getFormattedMessage().contains("redacted"));
+        assertThat(logs.list).as("Spring MVC DEBUG lines were captured for the accept calls (positive control)")
+                .filteredOn(e -> e.getFormattedMessage().contains("InvitationAcceptController#accept")).hasSizeGreaterThan(2);
+        assertThat(logs.list).noneMatch(e -> e.getFormattedMessage().contains(code)
+                || e.getFormattedMessage().contains(fakeCode));
+        mvc.perform(post("/v1/store/invitations/accept").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"code\":\"" + code + "\"}")).andExpect(status().isUnauthorized());
     }
 
     @Test

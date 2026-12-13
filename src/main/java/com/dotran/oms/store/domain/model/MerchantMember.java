@@ -65,6 +65,35 @@ public final class MerchantMember {
                 MemberStatus.ACTIVE, 0, Set.of(), now, now, by);
     }
 
+    /**
+     * A user who accepted an invitation (U1 c): an ACTIVE MANAGER or STAFF member, version 0, the invitation's stores.
+     */
+    public static MerchantMember newMember(MerchantId merchantId, UserId userId, MemberRole role, Set<StoreId> stores,
+                                           UserId by, Instant now) {
+        requireInvitedRole(role);
+        return new MerchantMember(MerchantMemberId.generateId(), merchantId, userId, role, MemberStatus.ACTIVE, 0,
+                stores, now, now, by);
+    }
+
+    /**
+     * A REMOVED member who accepted an invitation comes back (U10: an ex-OWNER may return as MANAGER): same id and
+     * {@code createdAt}, ACTIVE, the invitation's role and stores. Only from REMOVED.
+     */
+    public MerchantMember rejoin(MemberRole newRole, Set<StoreId> stores, UserId by, Instant now) {
+        requireInvitedRole(newRole);
+        if (status != MemberStatus.REMOVED) {
+            throw new IllegalStateException("only a REMOVED member rejoins");
+        }
+        return new MerchantMember(id, merchantId, userId, newRole, MemberStatus.ACTIVE, version, stores, createdAt, now,
+                by);
+    }
+
+    private static void requireInvitedRole(MemberRole role) {
+        if (role != MemberRole.MANAGER && role != MemberRole.STAFF) {
+            throw new IllegalArgumentException("an invitation makes a MANAGER or STAFF member, never an OWNER");
+        }
+    }
+
     /** No access at all; the role is kept (the snapshot carries the last role), the stores are dropped (D-A4). */
     public MerchantMember remove(UserId by, Instant now) {
         return new MerchantMember(id, merchantId, userId, role, MemberStatus.REMOVED, version, Set.of(), createdAt, now,
