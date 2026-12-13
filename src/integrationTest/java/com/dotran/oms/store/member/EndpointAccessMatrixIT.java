@@ -27,6 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -91,6 +93,9 @@ class EndpointAccessMatrixIT {
             Map.entry("GET /v1/store/merchants/{merchantId}/invitations", Access.AUTHENTICATED),
             Map.entry("POST /v1/store/merchants/{merchantId}/invitations/{invitationId}/revoke", Access.AUTHENTICATED),
             Map.entry("POST /v1/store/invitations/accept", Access.AUTHENTICATED),
+            Map.entry("GET /v1/store/merchants/{merchantId}/members", Access.AUTHENTICATED),
+            Map.entry("PUT /v1/store/merchants/{merchantId}/members/{memberId}", Access.AUTHENTICATED),
+            Map.entry("POST /v1/store/merchants/{merchantId}/members/{memberId}/remove", Access.AUTHENTICATED),
             Map.entry("POST /v1/store/admin/merchants/{merchantId}/owner", Access.ADMIN),
             Map.entry("POST /v1/store/admin/merchant-members/republish", Access.ADMIN)));
 
@@ -146,6 +151,39 @@ class EndpointAccessMatrixIT {
         mvc.perform(post("/v1/store/admin/merchants/{m}/owner", UUID.randomUUID()).with(admin)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"kc-x\"}"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("members (A3): 401 without a token, 404 to a stranger, 403 to STAFF, 200 to the OWNER")
+    void members() throws Exception {
+        UUID merchant = UUID.randomUUID();
+        UUID staff = UUID.randomUUID();
+        jdbc.update("INSERT INTO merchants (id, code, name, status) VALUES (?, ?, 'x', 'ACTIVE')", merchant,
+                "E" + merchant.toString().substring(0, 8).toUpperCase());
+        for (Object[] m : new Object[][]{{UUID.randomUUID(), "kc-owner3", "OWNER"}, {staff, "kc-staff3", "STAFF"}}) {
+            jdbc.update("INSERT INTO merchant_members (id, merchant_id, user_id, role, status, version, created_at, "
+                    + "updated_at, updated_by_user_id) VALUES (?, ?, ?, ?, 'ACTIVE', 0, now(), now(), ?)",
+                    m[0], merchant, m[1], m[2], m[1]);
+        }
+        var owner = jwt().jwt(j -> j.subject("kc-owner3").audience(List.of("oms-api")).claim("azp", "oms-gateway"));
+        var staffUser = jwt().jwt(j -> j.subject("kc-staff3").audience(List.of("oms-api")).claim("azp", "oms-gateway"));
+        var stranger = jwt().jwt(j -> j.subject("kc-stranger").audience(List.of("oms-api")).claim("azp", "oms-gateway"));
+        String body = "{\"role\":\"STAFF\",\"storeIds\":[],\"version\":0}";
+
+        mvc.perform(get("/v1/store/merchants/{m}/members", merchant)).andExpect(status().isUnauthorized());
+        mvc.perform(put("/v1/store/merchants/{m}/members/{id}", merchant, staff).contentType(MediaType.APPLICATION_JSON)
+                .content(body)).andExpect(status().isUnauthorized());
+        mvc.perform(post("/v1/store/merchants/{m}/members/{id}/remove", merchant, staff))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/v1/store/merchants/{m}/members", merchant).with(stranger)).andExpect(status().isNotFound());
+        mvc.perform(post("/v1/store/merchants/{m}/members/{id}/remove", merchant, staff).with(stranger))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/v1/store/merchants/{m}/members", merchant).with(staffUser)).andExpect(status().isForbidden());
+        mvc.perform(put("/v1/store/merchants/{m}/members/{id}", merchant, staff).with(staffUser)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(get("/v1/store/merchants/{m}/members", merchant).with(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2));
+        assertThat(jdbc.queryForObject("SELECT version FROM merchant_members WHERE id = ?", Long.class, staff)).isZero();
     }
 
     @Test

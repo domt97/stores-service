@@ -19,7 +19,7 @@ Stores (config, address, business hours, availability windows), the store's **ow
 - **Spring Security** through oms-core 1.3.0 (`infrastructure/security/SecurityConfig`, `oms.security` in
   `application.yaml`): `/v1` **OPTIONAL** until stores PR B (no token passes as anonymous, a sent token must be valid),
   `/internal` OPEN; `/v1/store/me/**`, `GET /v1/store/merchants/*/stores` (exact), `/v1/store/merchants/*/invitations/**`,
-  `/v1/store/invitations/**` and `/v1/store/admin/**` need a token in every mode; `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
+  `/v1/store/merchants/*/members/**`, `/v1/store/invitations/**` and `/v1/store/admin/**` need a token in every mode; `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
   denied (Swagger only with `oms.security.public-docs`, localdev). `@CurrentUser UserId` in controllers. No actuator yet,
   so no denial metric: the oms-core WARN per denial is the signal (D-A5).
 - **Registration** with a token makes the user the OWNER (v0) and publishes its snapshot, in the registration's
@@ -49,11 +49,28 @@ Stores (config, address, business hours, availability windows), the store's **ow
   role, e.g. an ex-OWNER as MANAGER); none → a new member v0 (a concurrent insert's 23505 on
   `uk_merchant_members_merchant_user` → `ALREADY_MEMBER`) → its stores → its snapshot → the invitation ACCEPTED. A refusal
   writes nothing; the invitation stays PENDING.
+- **Members** (`MerchantMemberController`, A3): `GET /v1/store/merchants/{merchantId}/members` (ACTIVE members only;
+  OWNER all, itself included; a MANAGER itself and the STAFF it may handle; STAFF 403; items `{memberId, userId, role,
+  storeIds, status, version}`, each row's stores read in the same statement; index `idx_merchant_members_merchant`, V14),
+  `PUT …/members/{memberId} {role, storeIds, version}` and `POST …/members/{memberId}/remove`. One predicate,
+  `MerchantMember.canBeHandledBy`, decides edit and remove: the OWNER any ACTIVE MANAGER or STAFF; a MANAGER only STAFF
+  with ≥ 1 store, all its own, and grants only its own stores, at least one (`MerchantAccessPolicy.checkGrant`, shared
+  with invite); nobody edits itself (403) or the OWNER; a member the actor may not see, REMOVED or absent → 404 "Member
+  not found" (a MANAGER never learns which id is the OWNER's). `MerchantMember.isListedFor` is the list's predicate (the
+  SQL is tested against it). Order: request shape 400 → actor 404/403, own id 403 (before any lock) → actor `FOR SHARE`
+  and target `FOR NO KEY UPDATE` (`MemberTargetLocks`, `MemberLocks` order; never the merchant row or an invitation) →
+  target visible 404 → grant 403/404 → **the same role and stores: 200, nothing written** (a retry after a lost answer
+  is harmless) → the client's version ≠ the locked one: 409 `MEMBER_CHANGED` → update, stores replaced, one snapshot.
+  Remove carries no version: REMOVED with its last role, its store rows **deleted in the same transaction**, one
+  snapshot; the OWNER repeating it: 200, nothing written; a MANAGER: 404 (the removed STAFF has no stores left, so it
+  cannot see it). An edit never reactivates a REMOVED member (404): only an invitation does. Not decided by a rule:
+  edit and remove ignore the merchant's status (Q35) and may grant a closed store.
 - **Error codes** (API: renaming one is BREAKING): 409 `OWNER_CONFLICT` (the target's row was written meanwhile), 409
   `INVITATION_USED` (an accepted invitation: revoke, or accept again), 409 `INVITATION_INVALID` (U12 at accept), 409
-  `ALREADY_MEMBER` (accept by an active member), 503 `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait
+  `ALREADY_MEMBER` (accept by an active member), 409 `MEMBER_CHANGED` (an edit carried a version the member no longer
+  has: reload), 503 `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait
   ran out). An invalid user id or request shape is a 400 that never echoes it. The member 404s ("Merchant / Store /
-  Invitation not found", `MemberAccessNotFoundException`) and the invitation 409s log at INFO without a stack trace.
+  Invitation / Member not found", `MemberAccessNotFoundException`) and the invitation 409s log at INFO without a stack trace.
 - **Event** `MerchantMemberChanged` (`OutboxEventHelper.createMerchantMemberChangedOutboxEvent`, key = memberId): the
   full snapshot after every member write, in the same transaction, `version` = the committed one. Shape (contract
   `allOf`): ACTIVE OWNER `allStores: true`, no stores; ACTIVE MANAGER/STAFF its stores (≤ 100); REMOVED its last role,
@@ -103,7 +120,7 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
 4. **Event?** If other contexts must know: build with `OutboxEventHelper`, save with `OutboxEventRepository` **in the same transaction**. Never use a Kafka client. Topic = `eventType` (PascalCase, unique across OMS). Add the JSON Schema + row to `oms-workspace/architecture/`.
 5. **REST**: controller under `/v1/store/merchants/{merchantId}/stores/...`, request DTO with Jakarta validation, map Request → Cmd and Dto → Response in `infrastructure/rest/mapper`.
 6. **Errors**: domain exception → handler in `StoreExceptionHandler` (extends `oms-core` `GlobalExceptionHandler`); messages in `common/constants/Constants`.
-7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V13`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `store.debezium_heartbeat`
+7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V14`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `store.debezium_heartbeat`
    belongs to the connector setup (`development` repo `sql/store-outbox-cdc.sql`), has no `merchant_id` and is not managed by
    Flyway today — do not add a migration for it while that script creates it (open question 55 in oms-workspace).
 8. **Tests** (mirror the package): domain model test, service test, controller test, adapter test.
@@ -111,7 +128,8 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
 ## Tests
 
 - **Unit** (`./gradlew test`): JUnit 5 + Mockito, no DB. Most classes need no Spring context. Exceptions:
-  `MemberSecuritySliceTest` (`@WebMvcTest` with `SecurityConfig` and `jwt()`: which paths need a token, the admin role
+  `MemberSecuritySliceTest`, `InvitationSecuritySliceTest`, `MemberManagementSliceTest` (`@WebMvcTest` with
+  `SecurityConfig` and `jwt()`: which paths need a token, the admin role
   and client, the error bodies; `jwt()` bypasses the decoder, so issuer, audience and expiry are oms-core's tests),
   `SecurityConfigPropertiesTest` (the committed `oms.security`, since the integration job is not a required check),
   `CoreProfileConfigTest`. Contract: `MerchantMemberChangedContractTest` validates the helper's payloads (through the
@@ -125,7 +143,12 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   meanwhile → 409), `RepublishIT`, `InvitationSqlIT` (V13 by name), `InvitationWriteIT`, `InvitationListIT` (U15
   filter, keyset, query plans), `InvitationConcurrencyIT`, `InvitationAcceptIT` (every accept case, the snapshot's
   contents in the WAL), `InvitationAcceptRaceIT` (one code twice, one user twice, accept vs revoke, the creator removed or
-  shrunk while the accept waits, swapped accepts in both id orders, republish, busy), `EndpointAccessMatrixIT` (full application: every handler has a
+  shrunk while the accept waits, swapped accepts in both id orders, republish, busy), `MemberListIT` (the SQL vs
+  `isListedFor` row by row, keyset, an actor changed after its read, the main scan's index by name after `ANALYZE`),
+  `MemberEditIT` (writes and snapshots, refusals and no-ops write nothing, removal deletes the store rows so the REMOVED
+  row still locks and republishes, a failing outbox leaves nothing), `MemberEditRaceIT` (each test holds one side, a raw
+  writer or a real service in a held transaction, and sees the other wait: M5 both orders, a transfer, the U12 edit vs
+  accept, two edits, republish, a rejoin, busy), `EndpointAccessMatrixIT` (full application: every handler has a
   decided access; the invitation code reaches no log line even with `org.springframework.web` at DEBUG).
 
 ## Git workflow
@@ -176,8 +199,8 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   yet: reachable only inside the network. "Now" comes from the `Clock` bean (`ClockConfig`).
 - **Member lock order** (every member write): the merchant row, then member rows one statement each in ascending
   lowercase-UUID-string order (`MemberLocks`; `UUID.compareTo` is not Postgres's order), targets `FOR NO KEY UPDATE`,
-  the acting member `FOR SHARE` (`lockShared`: invite and revoke; it conflicts with a transfer or an edit of that member,
-  not with the same member's other invites). An invitation row is locked `FOR UPDATE` before any member row. Never lock the merchant row `FOR UPDATE`: it blocks the `FOR KEY SHARE` every
+  the acting member `FOR SHARE` (`lockShared`: invite, revoke, accept's creator, edit and remove; it conflicts with a
+  transfer or an edit of that member, not with the same member's other invites or edits). An invitation row is locked `FOR UPDATE` before any member row. Never lock the merchant row `FOR UPDATE`: it blocks the `FOR KEY SHARE` every
   member insert takes through its foreign key, and a transfer and an accept would deadlock. Decide on the rows **as
   locked** (`lock(id, merchant)` returns them), never on an earlier read. Member writes set `lock_timeout` 2 s.
 - **The invitation code is a bearer secret**: only its SHA-256 (of the 43-character string) is stored; it travels only in
@@ -194,6 +217,12 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   `CannotAcquireLockException`. Other endpoints keep their own handling.
 - **Member user ids** go through `MemberUserIds` (oms-core `UserId.isValid` plus no unpaired surrogate): order-service
   dead-letters a snapshot with an unpaired surrogate, which oms-core's check (and so a token's `sub`) lets through.
+- **Removing a member must delete its store rows in the same transaction**: every locking read builds a
+  `MerchantMember`, whose constructor refuses a REMOVED member holding stores, so a forgotten delete makes every later lock
+  of that row (republish included) a 500. Any new path that sets REMOVED does the same.
+- **A rejoined MANAGER's old invitations count again**: accept re-checks U12 on the creator as it is now, and rejoin keeps
+  the member id; a removed MANAGER invited back with the same stores makes its pending STAFF invitations (≤ 7 days old)
+  acceptable again. Decided (Q7): accepted as is; the OWNER can revoke them.
 - `merchant_member_stores` is the **current** set only (a removed or promoted member's rows are deleted);
   `updated_by_user_id` is the author of the last content change (a republish leaves it). No who-did-what history.
 - `InventoryServiceClient` and `PromotionServiceClient` have only stub adapters (`infrastructure/client`: `checkItemDetail` returns `null`, the promotion client is empty) and no caller — don't rely on them.

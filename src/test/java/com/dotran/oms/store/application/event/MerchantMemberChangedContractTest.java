@@ -102,6 +102,30 @@ class MerchantMemberChangedContractTest {
     }
 
     @Test
+    @DisplayName("A3 shapes: a MANAGER edited to STAFF with no stores, a STAFF removed (last role, no stores)")
+    void editShapes() throws Exception {
+        MerchantMember manager = member(MemberRole.MANAGER, MemberStatus.ACTIVE, Set.of(Q1, Q2));
+        MerchantMember demoted = manager.edit(MemberRole.STAFF, Set.of(), UserId.of("kc-lan"), T0).withVersion(3);
+        MerchantMember removed = member(MemberRole.STAFF, MemberStatus.ACTIVE, Set.of(Q1))
+                .remove(UserId.of("kc-lan"), T0).withVersion(5);
+
+        JsonNode d = published(helper.createMerchantMemberChangedOutboxEvent(demoted, 3));
+        assertThat(ContractSchemas.validate("MerchantMemberChanged", d)).as(d.toString()).isEmpty();
+        assertThat(d.get("role").asText()).isEqualTo("STAFF");
+        assertThat(d.get("status").asText()).isEqualTo("ACTIVE");
+        assertThat(d.get("storeIds").size()).isZero();
+        assertThat(d.get("version").asLong()).isEqualTo(3);
+
+        JsonNode r = published(helper.createMerchantMemberChangedOutboxEvent(removed, 5));
+        assertThat(ContractSchemas.validate("MerchantMemberChanged", r)).as(r.toString()).isEmpty();
+        assertThat(r.get("role").asText()).isEqualTo("STAFF");
+        assertThat(r.get("status").asText()).isEqualTo("REMOVED");
+        assertThat(r.get("allStores").booleanValue()).isFalse();
+        assertThat(r.get("storeIds").size()).isZero();
+        assertThat(r.toString()).doesNotContain("kc-lan");
+    }
+
+    @Test
     @DisplayName("the schema refuses the shapes the consumer would dead-letter")
     void negative() throws Exception {
         JsonNode owner = published(helper.createMerchantMemberChangedOutboxEvent(

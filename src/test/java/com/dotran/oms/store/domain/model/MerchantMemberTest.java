@@ -124,4 +124,107 @@ class MerchantMemberTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> staff(Set.of()).withVersion(-1)).isInstanceOf(IllegalArgumentException.class);
     }
+
+    // ---- A3: edit, canBeHandledBy, isListedFor ----
+
+    private static final MerchantId M = MerchantId.newMerchantId();
+    private static final StoreId Q3 = StoreId.of(UUID.fromString("00000000-0000-0000-0000-0000000000b3"));
+
+    private static MerchantMember of(MerchantId merchant, MemberRole role, MemberStatus status, Set<StoreId> stores) {
+        return new MerchantMember(MerchantMemberId.generateId(), merchant, UserId.of("kc-" + UUID.randomUUID()), role,
+                status, 2, stores, T0, T0, LAN);
+    }
+
+    private static MerchantMember of(MemberRole role, Set<StoreId> stores) {
+        return of(M, role, MemberStatus.ACTIVE, stores);
+    }
+
+    @Test
+    @DisplayName("edit: new role and stores, same id, version and createdAt; only an ACTIVE MANAGER/STAFF; never to OWNER")
+    void edit() {
+        MerchantMember hoa = of(MemberRole.STAFF, Set.of(Q1));
+        MerchantMember edited = hoa.edit(MemberRole.MANAGER, Set.of(Q1, Q2), LAN, T1);
+        assertThat(edited.getId()).isEqualTo(hoa.getId());
+        assertThat(edited.getRole()).isEqualTo(MemberRole.MANAGER);
+        assertThat(edited.getStoreIds()).containsExactlyInAnyOrder(Q1, Q2);
+        assertThat(edited.getVersion()).isEqualTo(2);
+        assertThat(edited.getCreatedAt()).isEqualTo(T0);
+        assertThat(edited.getUpdatedAt()).isEqualTo(T1);
+        assertThat(edited.getUpdatedBy()).isEqualTo(LAN);
+        assertThat(hoa.edit(MemberRole.STAFF, Set.of(), LAN, T1).getStoreIds()).isEmpty();
+
+        assertThatThrownBy(() -> hoa.edit(MemberRole.OWNER, Set.of(), LAN, T1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> of(M, MemberRole.STAFF, MemberStatus.REMOVED, Set.of())
+                .edit(MemberRole.STAFF, Set.of(Q1), LAN, T1)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> of(MemberRole.OWNER, Set.of()).edit(MemberRole.MANAGER, Set.of(), LAN, T1))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("canBeHandledBy: OWNER any ACTIVE MANAGER/STAFF; MANAGER only STAFF with stores all its own; never self, OWNER, REMOVED, other merchant")
+    void canBeHandledBy() {
+        MerchantMember owner = of(MemberRole.OWNER, Set.of());
+        MerchantMember minh = of(MemberRole.MANAGER, Set.of(Q1, Q2));
+        MerchantMember thao = of(MemberRole.MANAGER, Set.of(Q1));
+        MerchantMember staffQ1 = of(MemberRole.STAFF, Set.of(Q1));
+        MerchantMember staffQ1Q2 = of(MemberRole.STAFF, Set.of(Q1, Q2));
+        MerchantMember staffQ1Q3 = of(MemberRole.STAFF, Set.of(Q1, Q3));
+        MerchantMember staffNone = of(MemberRole.STAFF, Set.of());
+        MerchantMember removed = of(M, MemberRole.STAFF, MemberStatus.REMOVED, Set.of());
+        MerchantMember staff = staffQ1;
+        MerchantMember removedManager = of(M, MemberRole.MANAGER, MemberStatus.REMOVED, Set.of());
+        MerchantMember foreignStaff = of(MerchantId.newMerchantId(), MemberRole.STAFF, MemberStatus.ACTIVE, Set.of(Q1));
+        MerchantMember foreignOwner = of(MerchantId.newMerchantId(), MemberRole.OWNER, MemberStatus.ACTIVE, Set.of());
+
+        // OWNER
+        assertThat(minh.canBeHandledBy(owner)).isTrue();
+        assertThat(staffNone.canBeHandledBy(owner)).isTrue();
+        assertThat(staffQ1Q3.canBeHandledBy(owner)).isTrue();
+        assertThat(owner.canBeHandledBy(owner)).isFalse();
+        assertThat(removed.canBeHandledBy(owner)).isFalse();
+        assertThat(foreignStaff.canBeHandledBy(owner)).isFalse();
+        assertThat(minh.canBeHandledBy(foreignOwner)).isFalse();
+        // MANAGER
+        assertThat(staffQ1.canBeHandledBy(minh)).isTrue();
+        assertThat(staffQ1Q2.canBeHandledBy(minh)).isTrue();
+        assertThat(staffQ1Q2.canBeHandledBy(thao)).isFalse();
+        assertThat(staffQ1Q3.canBeHandledBy(minh)).isFalse();
+        assertThat(staffNone.canBeHandledBy(minh)).isFalse();
+        assertThat(thao.canBeHandledBy(minh)).isFalse();
+        assertThat(owner.canBeHandledBy(minh)).isFalse();
+        assertThat(minh.canBeHandledBy(minh)).isFalse();
+        assertThat(removed.canBeHandledBy(minh)).isFalse();
+        // STAFF and REMOVED actors handle nobody
+        assertThat(staffQ1Q2.canBeHandledBy(staff)).isFalse();
+        assertThat(staffQ1.canBeHandledBy(removedManager)).isFalse();
+        assertThat(staffQ1.canBeHandledBy(of(M, MemberRole.OWNER, MemberStatus.REMOVED, Set.of()))).isFalse();
+    }
+
+    @Test
+    @DisplayName("isListedFor: OWNER sees every ACTIVE member incl. itself; MANAGER itself and the STAFF it may handle; never REMOVED or another merchant")
+    void isListedFor() {
+        MerchantMember owner = of(MemberRole.OWNER, Set.of());
+        MerchantMember minh = of(MemberRole.MANAGER, Set.of(Q1, Q2));
+        MerchantMember thao = of(MemberRole.MANAGER, Set.of(Q1));
+        MerchantMember staffQ1 = of(MemberRole.STAFF, Set.of(Q1));
+        MerchantMember staffQ1Q3 = of(MemberRole.STAFF, Set.of(Q1, Q3));
+        MerchantMember staffNone = of(MemberRole.STAFF, Set.of());
+        MerchantMember removed = of(M, MemberRole.STAFF, MemberStatus.REMOVED, Set.of());
+        MerchantMember foreign = of(MerchantId.newMerchantId(), MemberRole.STAFF, MemberStatus.ACTIVE, Set.of(Q1));
+
+        assertThat(owner.isListedFor(owner)).isTrue();
+        assertThat(minh.isListedFor(owner)).isTrue();
+        assertThat(staffNone.isListedFor(owner)).isTrue();
+        assertThat(removed.isListedFor(owner)).isFalse();
+        assertThat(foreign.isListedFor(owner)).isFalse();
+
+        assertThat(minh.isListedFor(minh)).isTrue();
+        assertThat(staffQ1.isListedFor(minh)).isTrue();
+        assertThat(owner.isListedFor(minh)).isFalse();
+        assertThat(thao.isListedFor(minh)).isFalse();
+        assertThat(staffQ1Q3.isListedFor(minh)).isFalse();
+        assertThat(staffNone.isListedFor(minh)).isFalse();
+        assertThat(removed.isListedFor(minh)).isFalse();
+    }
 }
