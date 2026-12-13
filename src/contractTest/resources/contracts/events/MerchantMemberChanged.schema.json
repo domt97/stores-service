@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MerchantMemberChanged",
+  "description": "Published by stores-service through its outbox (ADR 0008), aggregateType=MerchantMember, key=memberId, in the same transaction as every change of a merchant membership: create (registration OWNER, invitation accept), edit, remove, reactivate, owner assignment and transfer, and an admin republish. A full snapshot, not a diff. The topic is compacted, so the latest snapshot per member can always be re-read. Consumed by order-service (group order-merchant-member-changed) and inventory-service (group inventory-merchant-member-changed) to keep a local access projection (ADR 0008). Consumers apply a snapshot only if its version is greater than the stored one for the member, and treat a changed merchantId or userId for a known memberId as poison. No email, name or phone (BR-USR-07).",
+  "type": "object",
+  "required": ["eventId", "eventType", "occurredAt", "merchantId", "memberId", "userId", "role", "allStores", "storeIds", "status", "version"],
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "eventType": { "const": "MerchantMemberChanged" },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "merchantId": { "type": "string", "format": "uuid", "description": "Never changes for a member." },
+    "memberId": { "type": "string", "format": "uuid", "description": "Stable per (merchant, user): a removed member who rejoins keeps it." },
+    "userId": { "type": "string", "minLength": 1, "maxLength": 255, "description": "The IdP subject (BR-USR-07). Never changes for a member." },
+    "role": { "enum": ["OWNER", "MANAGER", "STAFF"], "description": "For a REMOVED member: the last role it had." },
+    "allStores": { "type": "boolean", "description": "True for an ACTIVE OWNER (all stores of the merchant, BR-MER-10); then storeIds is empty. False otherwise, also for a REMOVED member." },
+    "storeIds": {
+      "type": "array",
+      "description": "The stores an ACTIVE MANAGER or STAFF member holds. Empty for the OWNER, for a member with no store (no store access, BR-MER-07) and for a REMOVED member.",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": { "type": "string", "format": "uuid" }
+    },
+    "status": { "enum": ["ACTIVE", "REMOVED"], "description": "REMOVED: no access at all. Consumers ignore allStores and storeIds when the status is REMOVED." },
+    "version": { "type": "integer", "minimum": 0, "description": "The committed version of the member row: 0 when created, strictly increasing per member." }
+  },
+  "allOf": [
+    {
+      "if": { "required": ["status", "role"], "properties": { "status": { "const": "ACTIVE" }, "role": { "const": "OWNER" } } },
+      "then": { "properties": { "allStores": { "const": true }, "storeIds": { "maxItems": 0 } } }
+    },
+    {
+      "if": { "required": ["status", "role"], "properties": { "status": { "const": "ACTIVE" }, "role": { "enum": ["MANAGER", "STAFF"] } } },
+      "then": { "properties": { "allStores": { "const": false } } }
+    },
+    {
+      "if": { "required": ["status"], "properties": { "status": { "const": "REMOVED" } } },
+      "then": { "properties": { "allStores": { "const": false }, "storeIds": { "maxItems": 0 } } }
+    }
+  ]
+}
