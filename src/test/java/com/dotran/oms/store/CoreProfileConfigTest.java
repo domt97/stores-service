@@ -45,6 +45,16 @@ class CoreProfileConfigTest {
     }
 
     @Test
+    @DisplayName("actuator exposes health and metrics only, on its own port 9048")
+    void actuator() {
+        runner.run(context -> {
+            Environment env = context.getEnvironment();
+            assertThat(env.getProperty("management.endpoints.web.exposure.include")).isEqualTo("health,metrics");
+            assertThat(env.getProperty("management.server.port")).isEqualTo("9048");
+        });
+    }
+
+    @Test
     @DisplayName("localdev reads the import bucket Terraform creates (development repo: ${profile}-store-products)")
     void localdevBucketMatchesTerraform() {
         runner.withPropertyValues("spring.profiles.active=localdev").run(context ->

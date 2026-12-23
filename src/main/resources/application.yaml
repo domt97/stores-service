@@ -113,6 +113,18 @@ app:
     version: v1
     description: Store service REST API
 
+management:
+  server:
+    # Actuator only on its own port, never on 8048: SecurityConfig permits health and metrics only for requests that
+    # arrived on this port (ManagementPortRequestMatcher). Not authenticated: keep 9048 off the public network; the
+    # gateway never routes /actuator.
+    port: ${MANAGEMENT_SERVER_PORT:9048}
+  endpoints:
+    web:
+      exposure:
+        # Exposing another endpoint also needs a SecurityConfig change (only health and metrics are permitted).
+        include: health,metrics
+
 logging:
   pattern:
     # MDC (requestId, merchantId, storeId, ...) in front of every line; see oms-core MdcKeys.

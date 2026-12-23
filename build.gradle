@@ -47,6 +47,8 @@ dependencies {
 	implementation "jakarta.persistence:jakarta.persistence-api"
 	implementation "org.springframework.boot:spring-boot-starter-web"
 	implementation "org.springframework.boot:spring-boot-configuration-processor"
+	// Health and metrics on the management port only (SecurityConfig).
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	// Access tokens (ADR 0008): oms-core 1.3.0 security (OmsSecurity) needs the resource-server starter.
 	implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'

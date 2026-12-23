@@ -2,23 +2,35 @@ package com.dotran.oms.store.infrastructure.rest.exception;
 
 import com.dotran.oms.store.common.constants.Constants;
 import com.dotran.oms.store.domain.exception.CollectionChangedConcurrentlyException;
+import com.dotran.oms.core.exception.ForbiddenException;
+import com.dotran.oms.core.exception.NotFoundException;
 import com.dotran.oms.core.rest.ErrorResponse;
+import com.dotran.oms.store.domain.exception.MemberAccessNotFoundException;
+import com.dotran.oms.store.domain.exception.MemberBusyException;
 import com.dotran.oms.store.application.impex.product.ImportBusyException;
 import com.dotran.oms.store.application.impex.product.StoreImportRunningException;
 import com.dotran.oms.store.domain.exception.StoreAlreadyClosedException;
 import com.dotran.oms.store.domain.exception.ProductVersionConflictException;
 import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
 import com.dotran.oms.store.domain.exception.StoreNotFoundException;
+import io.micrometer.core.instrument.Meter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tag;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -27,11 +39,69 @@ import static org.mockito.Mockito.when;
 @DisplayName("StoreExceptionHandler")
 class StoreExceptionHandlerTest {
 
-    @InjectMocks
-    private StoreExceptionHandler handler;
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    private final StoreExceptionHandler handler = handler(registry);
+
+    /** The provider as Spring gives it, with or without a registry bean. */
+    private static StoreExceptionHandler handler(MeterRegistry registry) {
+        DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+        if (registry != null) {
+            beans.registerSingleton("meterRegistry", registry);
+        }
+        return new StoreExceptionHandler(beans.getBeanProvider(MeterRegistry.class));
+    }
+
+    /** {@code NOT_FOUND, FORBIDDEN, busy} as counted so far. */
+    private List<Double> refusals() {
+        return List.of(registry.get("store.access.denied").tag("reason", "NOT_FOUND").counter().count(),
+                registry.get("store.access.denied").tag("reason", "FORBIDDEN").counter().count(),
+                registry.get("store.member.busy").counter().count());
+    }
 
     @Mock
     private HttpServletRequest request;
+
+    @Test
+    @DisplayName("each refusal of an access check counts once, under its own reason, and keeps its answer")
+    void refusalsAreCounted() {
+        assertThat(refusals()).as("read 0 before the first refusal").containsExactly(0.0, 0.0, 0.0);
+
+        assertThat(handler.memberAccessNotFound(new MemberAccessNotFoundException("Store not found"), request).getStatus())
+                .isEqualTo(404);
+        assertThat(refusals()).containsExactly(1.0, 0.0, 0.0);
+        ErrorResponse forbidden = handler.forbiddenException(new ForbiddenException(), request);
+        assertThat(forbidden.getStatus()).isEqualTo(403);
+        assertThat(forbidden.getCode()).isEqualTo("FORBIDDEN");
+        assertThat(refusals()).containsExactly(1.0, 1.0, 0.0);
+        assertThat(handler.memberBusy(new MemberBusyException(new RuntimeException("x")), request).getStatusCode())
+                .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(refusals()).containsExactly(1.0, 1.0, 1.0);
+
+        for (Meter meter : registry.getMeters()) {
+            assertThat(meter.getId().getTags()).extracting(Tag::getKey).isSubsetOf("reason");
+        }
+    }
+
+    @Test
+    @DisplayName("an ordinary 404 is not a refusal")
+    void ordinaryNotFoundIsNotCounted() {
+        handler.storeNotFoundException(new StoreNotFoundException(), request);
+        handler.notFoundException(new NotFoundException("Merchant not found"), request);
+
+        assertThat(refusals()).containsExactly(0.0, 0.0, 0.0);
+    }
+
+    @Test
+    @DisplayName("without a registry (web slices) the answers are the same")
+    void worksWithoutRegistry() {
+        assertThat(handler(null).forbiddenException(new ForbiddenException(), request).getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    @DisplayName("runs before oms-core's advice, whose 403 is not counted")
+    void runsFirst() {
+        assertThat(StoreExceptionHandler.class.getAnnotation(Order.class).value()).isEqualTo(Ordered.HIGHEST_PRECEDENCE);
+    }
 
     @Test
     @DisplayName("storeNotFoundException returns 404 with error details")
