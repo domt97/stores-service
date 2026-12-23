@@ -7,6 +7,7 @@ import com.dotran.oms.store.application.dto.StoreCollectionDto;
 import com.dotran.oms.store.application.mapper.StoreCollectionMapper;
 import com.dotran.oms.store.application.repository.StoreCollectionRepository;
 import com.dotran.oms.store.application.repository.StoreRepository;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.store.application.usecase.collection.GetStoreCollectionUseCase;
 import com.dotran.oms.store.common.constants.Constants;
 import com.dotran.oms.store.domain.model.StoreCollection;
@@ -17,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class GetStoreCollectionService implements GetStoreCollectionUseCase {
 
+    private final SellerAccessGuard accessGuard;
     private final StoreCollectionRepository repository;
     private final StoreRepository storeRepository;
     private final StoreCollectionMapper mapper;
@@ -24,6 +26,7 @@ public class GetStoreCollectionService implements GetStoreCollectionUseCase {
     @Override
     @Transactional
     public StoreCollectionDto getCollectionById(GetCollectionDetailCmd cmd) {
+        accessGuard.requireStoreRead(cmd.getMerchantId(), cmd.getStoreId(), cmd.getActor());
         if (!storeRepository.existsByMerchantIdAndStoreId(cmd.getMerchantId(), cmd.getStoreId())) {
             throw new NotFoundException(Constants.ERROR_MSG_STORE_NOT_FOUND);
         }

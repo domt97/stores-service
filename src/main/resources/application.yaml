@@ -51,16 +51,22 @@ aws:
     store-product-bucket: ${AWS_S3_STORE_PRODUCT_BUCKET}
 
 oms:
-  # Access tokens (ADR 0008, oms-core 1.3.0 OmsSecurity; SecurityConfig). Until stores PR B: /v1 OPTIONAL (no token passes
-  # as anonymous, a sent token must be valid), /internal OPEN; both log a WARN at startup.
+  # Access tokens (ADR 0008, oms-core 1.3.0 OmsSecurity; SecurityConfig). /v1 needs a user token except the
+  # anonymous-paths; /internal is OPEN until the services authenticate to each other (logs a WARN at startup).
   security:
     # No defaults: a missing setting fails the startup (localdev sets the local Keycloak in application-localdev.yaml).
     issuer-uri: ${OMS_SECURITY_ISSUER_URI}
     jwk-set-uri: ${OMS_SECURITY_JWK_SET_URI}
-    v1-mode: OPTIONAL
+    v1-mode: ENFORCE
     internal-mode: OPEN
-    # Need a user token in every mode. GET …/stores is exact: POST …/stores (create store) and GET …/stores/{storeId}
-    # keep today's access until PR B. …/invitations/** and …/members/** also match …/invitations and …/members.
+    # The storefront's reads (BR-USR-05), until the public catalog exists: exactly the stores-service paths oms-gateway
+    # opens without a session. Their use cases check no membership, so never widen a pattern.
+    anonymous-paths:
+      - GET /v1/store/merchants/*/stores/*
+      - GET /v1/store/merchants/*/stores/*/products/search
+      - GET /v1/store/merchants/*/stores/*/products/*
+    # Need a user token also if v1-mode were ever OPTIONAL again. GET …/stores is exact. …/invitations/** and
+    # …/members/** also match …/invitations and …/members.
     authenticated-paths:
       - /v1/store/me/**
       - GET /v1/store/merchants/*/stores
@@ -85,6 +91,7 @@ app:
   import:
     max-bytes: ${IMPORT_MAX_BYTES:5242880}
     upload-url-ttl: ${IMPORT_UPLOAD_URL_TTL:15m}   # presigned upload URL lifetime (BR-CAT-17), at most 1h
+    write-timeout: ${IMPORT_WRITE_TIMEOUT:30s}     # the transaction that writes one import
     max-products: ${IMPORT_MAX_PRODUCTS:1000}
     max-skus: ${IMPORT_MAX_SKUS:10000}
     max-images: ${IMPORT_MAX_IMAGES:20000}

@@ -55,7 +55,8 @@ class CreateMerchantServiceTest {
     @Test
     @DisplayName("registers an ACTIVE merchant with a normalized code and returns the saved one")
     void create_registersMerchant() {
-        CreateMerchantCmd cmd = CreateMerchantCmd.builder().code(" m001 ").name("Tea Chain").build();
+        CreateMerchantCmd cmd = CreateMerchantCmd.builder().code(" m001 ").name("Tea Chain")
+                .registrant(UserId.of("kc-lan")).build();
         Merchant saved = mock(Merchant.class);
         MerchantDto dto = mock(MerchantDto.class);
 
@@ -73,9 +74,6 @@ class CreateMerchantServiceTest {
         assertThat(captor.getValue().getStatus()).isEqualTo(MerchantStatus.ACTIVE);
         // the response is built from the persisted merchant, not from the in-memory one
         verify(merchantDataMapper).toMerchantDto(saved);
-        // no token (optional mode): no OWNER, no event
-        verify(memberRepository, never()).insert(any());
-        verify(outboxEventRepository, never()).save(any());
     }
 
     @Test
@@ -107,6 +105,15 @@ class CreateMerchantServiceTest {
     }
 
     @Test
+    @DisplayName("no registrant (a wiring mistake: sign-in is required) → fails, no merchant without an OWNER")
+    void create_withoutRegistrant_writesNothing() {
+        CreateMerchantCmd cmd = CreateMerchantCmd.builder().code("m001").name("Tea Chain").build();
+
+        assertThatThrownBy(() -> createMerchantService.create(cmd)).isInstanceOf(NullPointerException.class);
+        verify(merchantRepository, never()).create(any());
+    }
+
+    @Test
     @DisplayName("a registrant id order-service would refuse (unpaired surrogate) → 400, nothing written")
     void create_rejectsRegistrantWithSurrogate() {
         CreateMerchantCmd cmd = CreateMerchantCmd.builder().code("m001").name("Tea Chain")
@@ -121,7 +128,8 @@ class CreateMerchantServiceTest {
     @Test
     @DisplayName("duplicate code (any case) → MerchantCodeAlreadyExistsException, nothing saved")
     void create_rejectsDuplicateCode() {
-        CreateMerchantCmd cmd = CreateMerchantCmd.builder().code("m001").name("Tea Chain").build();
+        CreateMerchantCmd cmd = CreateMerchantCmd.builder().code("m001").name("Tea Chain")
+                .registrant(UserId.of("kc-lan")).build();
         when(merchantRepository.existsByCode("M001")).thenReturn(true);
 
         assertThatThrownBy(() -> createMerchantService.create(cmd))

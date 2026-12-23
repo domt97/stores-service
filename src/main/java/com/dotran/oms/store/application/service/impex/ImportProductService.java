@@ -2,6 +2,7 @@ package com.dotran.oms.store.application.service.impex;
 
 import com.dotran.oms.core.annotation.UseCase;
 import com.dotran.oms.core.exception.BusinessException;
+import com.dotran.oms.core.exception.ForbiddenException;
 import com.dotran.oms.core.exception.NotFoundException;
 import com.dotran.oms.core.exception.ValidationException;
 import com.dotran.oms.core.io.template.imp.ImportResult;
@@ -16,8 +17,11 @@ import com.dotran.oms.store.application.impex.product.StoreImportRunningExceptio
 import com.dotran.oms.store.application.impex.product.StoreProductImportHandler;
 import com.dotran.oms.store.application.repository.MerchantRepository;
 import com.dotran.oms.store.application.repository.StoreRepository;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.store.application.usecase.impex.ImportStoreProductUseCase;
 import com.dotran.oms.store.common.constants.Constants;
+import com.dotran.oms.store.domain.exception.MemberAccessNotFoundException;
+import com.dotran.oms.store.domain.exception.MemberBusyException;
 import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
 import lombok.extern.slf4j.Slf4j;
 
@@ -31,7 +35,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Excel product import. Order: file name checked (400, BR-CAT-16: a plain name inside the store's import folder,
- * before any lookup) → merchant and store checked (404) → one import per store (409 if this store already
+ * before any lookup) → the caller may edit the store (404/403, {@link SellerAccessGuard}; again after the wait for a slot,
+ * and on the locked member row in the handler's transaction) → merchant and store checked (404) → one import per store (409 if this store already
  * imports) → a server slot (waits up to {@code slotWaitSeconds}; 503 if the server stays saturated) → the
  * file read and checked against the limits (BR-CAT-13; 400/422/500, no transaction) → the handler validates the rows
  * and writes the products and their ProductCreated outbox rows in ONE transaction (TransactionTemplate in its
@@ -44,7 +49,9 @@ import java.util.concurrent.TimeUnit;
  * What the client sees:
  * <ul>
  *   <li>400 — fileName is not a plain file name (BR-CAT-16);</li>
- *   <li>404 — merchant not found, or store not found for this merchant, or the file is not in the store's import folder;</li>
+ *   <li>403 — a member that holds the store without the right to import (STAFF);</li>
+ *   <li>503 {@code MEMBER_BUSY} — the caller's membership is being changed: nothing written, try again;</li>
+ *   <li>404 — not a member, a store the member does not hold, merchant not found, or store not found for this merchant, or the file is not in the store's import folder;</li>
  *   <li>409 — an import for this store is already running (other stores are not affected);</li>
  *   <li>503 — every server slot stayed taken for the whole wait (Retry-After): capacity, not the client;</li>
  *   <li>400 / 422 / 500 — from the reader (see ProductExcelReader);</li>
@@ -56,6 +63,7 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public class ImportProductService implements ImportStoreProductUseCase {
 
+    private final SellerAccessGuard accessGuard;
     private final MerchantRepository merchantRepository;
     private final StoreRepository storeRepository;
     private final StoreProductImportReader storeProductImportReader;
@@ -65,11 +73,13 @@ public class ImportProductService implements ImportStoreProductUseCase {
     /** Stores importing right now on this instance (another instance is backstopped by uk_product_skus_store_sku). */
     private final Set<StoreId> runningStores = ConcurrentHashMap.newKeySet();
 
-    public ImportProductService(MerchantRepository merchantRepository,
+    public ImportProductService(SellerAccessGuard accessGuard,
+                                MerchantRepository merchantRepository,
                                 StoreRepository storeRepository,
                                 StoreProductImportReader storeProductImportReader,
                                 StoreProductImportHandler productImportHandler,
                                 ProductImportLimits limits) {
+        this.accessGuard = accessGuard;
         this.merchantRepository = merchantRepository;
         this.storeRepository = storeRepository;
         this.storeProductImportReader = storeProductImportReader;
@@ -84,6 +94,8 @@ public class ImportProductService implements ImportStoreProductUseCase {
     public ImportResult execute(ImportStoreProductCmd importCmd) {
         log.info("Import Store Product - START");
         ImportFileName fileName = ImportFileName.of(importCmd.getFileName());
+        // Before the store's and the server's slots: a stranger must neither take one nor learn that they are taken.
+        requireEditor(importCmd);
         if (!merchantRepository.existsById(importCmd.getMerchantId())) {
             throw new NotFoundException(Constants.ERROR_MSG_MERCHANT_NOT_FOUND);
         }
@@ -98,6 +110,8 @@ public class ImportProductService implements ImportStoreProductUseCase {
         try {
             acquireSlot(importCmd);
             try {
+                // The wait may have lasted slotWaitSeconds: a member removed meanwhile learns nothing about the file.
+                requireEditor(importCmd);
                 return importFile(importCmd, fileName);
             } finally {
                 slots.release();
@@ -105,6 +119,10 @@ public class ImportProductService implements ImportStoreProductUseCase {
         } finally {
             runningStores.remove(importCmd.getStoreId());
         }
+    }
+
+    private void requireEditor(ImportStoreProductCmd importCmd) {
+        accessGuard.requireStoreEditor(importCmd.getMerchantId(), importCmd.getStoreId(), importCmd.getActor());
     }
 
     /** Waits for a free server slot (fair: first come, first served); 503 if none frees up in time or too many wait. */
@@ -136,6 +154,7 @@ public class ImportProductService implements ImportStoreProductUseCase {
         ProductImportContext context = ProductImportContext.builder()
                 .merchantId(importCmd.getMerchantId())
                 .storeId(importCmd.getStoreId())
+                .actor(importCmd.getActor())
                 .build();
 
         try {
@@ -145,6 +164,9 @@ public class ImportProductService implements ImportStoreProductUseCase {
             importResult.calculateExecutionTime();
 
             return importResult;
+        } catch (ForbiddenException | MemberAccessNotFoundException | MemberBusyException e) {
+            // About the caller, not the file (the transaction rolled back): 403, 404 or 503, never 200 FAILED.
+            throw e;
         } catch (Exception e) {
             ImportResult importResult = ImportResult.builder()
                     .status(ImportResult.ImportStatus.FAILED)

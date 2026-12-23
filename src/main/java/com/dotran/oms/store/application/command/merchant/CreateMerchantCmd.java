@@ -16,6 +16,6 @@ public class CreateMerchantCmd {
 
     private String name;
 
-    /** The signed-in user who registers (becomes the OWNER, BR-MER-06/08); null without a token (optional mode). */
+    /** The signed-in user who registers (becomes the OWNER, BR-MER-06/08). */
     private UserId registrant;
 }

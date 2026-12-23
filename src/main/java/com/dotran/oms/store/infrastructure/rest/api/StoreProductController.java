@@ -1,41 +1,44 @@
 package com.dotran.oms.store.infrastructure.rest.api;
 
-import org.springframework.web.bind.annotation.PutMapping;
-import com.dotran.oms.store.infrastructure.rest.dto.request.UpdateStoreProductRequest;
-import com.dotran.oms.store.application.usecase.storeproduct.UpdateStoreProductUseCase;
-import com.dotran.oms.store.application.command.storeproduct.UpdateStoreProductCmd;
-import com.dotran.oms.core.domain.id.ProductId;
 import com.dotran.oms.core.annotation.WebAdapter;
-import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
+import com.dotran.oms.core.domain.id.ProductId;
+import com.dotran.oms.core.domain.id.StoreId;
+import com.dotran.oms.core.domain.id.UserId;
 import com.dotran.oms.core.domain.page.DomainPageRequest;
 import com.dotran.oms.core.domain.page.PagedResult;
 import com.dotran.oms.core.io.template.imp.ImportResult;
+import com.dotran.oms.core.security.CurrentUser;
 import com.dotran.oms.store.application.command.impex.CreateImportUploadCmd;
 import com.dotran.oms.store.application.command.impex.ImportStoreProductCmd;
-import com.dotran.oms.store.application.dto.impex.ImportUploadDto;
-import com.dotran.oms.store.application.usecase.impex.CreateImportUploadUseCase;
 import com.dotran.oms.store.application.command.storeproduct.CreateStoreProductCmd;
 import com.dotran.oms.store.application.command.storeproduct.SearchProductCmd;
+import com.dotran.oms.store.application.command.storeproduct.UpdateStoreProductCmd;
 import com.dotran.oms.store.application.dto.StoreProductDetailDto;
 import com.dotran.oms.store.application.dto.StoreProductReviewDto;
+import com.dotran.oms.store.application.dto.impex.ImportUploadDto;
+import com.dotran.oms.store.application.usecase.impex.CreateImportUploadUseCase;
 import com.dotran.oms.store.application.usecase.impex.ImportStoreProductUseCase;
 import com.dotran.oms.store.application.usecase.storeproduct.CreateStoreProductUseCase;
 import com.dotran.oms.store.application.usecase.storeproduct.GetStoreProductDetailUseCase;
 import com.dotran.oms.store.application.usecase.storeproduct.SearchProductUseCase;
-import com.dotran.oms.store.infrastructure.rest.dto.request.CreateStoreProductRequest;
+import com.dotran.oms.store.application.usecase.storeproduct.UpdateStoreProductUseCase;
 import com.dotran.oms.store.infrastructure.rest.dto.request.CreateImportUploadRequest;
+import com.dotran.oms.store.infrastructure.rest.dto.request.CreateStoreProductRequest;
 import com.dotran.oms.store.infrastructure.rest.dto.request.ImportStoreProductsRequest;
+import com.dotran.oms.store.infrastructure.rest.dto.request.UpdateStoreProductRequest;
 import com.dotran.oms.store.infrastructure.rest.dto.response.ImportUploadResponse;
 import com.dotran.oms.store.infrastructure.rest.dto.response.StoreProductPreviewResponse;
 import com.dotran.oms.store.infrastructure.rest.dto.response.StoreProductResponse;
 import com.dotran.oms.store.infrastructure.rest.mapper.StoreProductRestMapper;
+import com.dotran.oms.store.infrastructure.security.SecurityConfig;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -46,6 +49,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -72,29 +76,35 @@ public class StoreProductController {
     private final CreateImportUploadUseCase createImportUploadUseCase;
     private final StoreProductRestMapper storeProductRestMapper;
 
+    @SecurityRequirement(name = SecurityConfig.BEARER)
     @Operation(summary = "Create a new product", description = "Creates a new product in the specified store with SKUs and images")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "201", description = "Product created successfully",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = StoreProductResponse.class))),
+            @ApiResponse(responseCode = "401", description = "No or invalid token", content = @Content),
+            @ApiResponse(responseCode = "403", description = "STAFF: only the OWNER or a MANAGER of the store", content = @Content),
+            @ApiResponse(responseCode = "503", description = "MEMBER_BUSY: the caller's membership is being changed, nothing written; try again (Retry-After)", content = @Content),
             @ApiResponse(responseCode = "409", description = "A SKU code is already used by another product of the store", content = @Content),
             @ApiResponse(responseCode = "400", description = "Invalid request body, a currency that is not a 3-letter code, a negative price, more than 2 decimals, or a VND price that is not whole", content = @Content),
             @ApiResponse(responseCode = "404", description = "Merchant not found, or store not found for this merchant", content = @Content)
     })
     @PostMapping("/merchants/{merchantId}/stores/{storeId}/products")
     @ResponseStatus(HttpStatus.CREATED)
-    public StoreProductResponse create(
+    public StoreProductResponse create(@CurrentUser UserId actor,
             @Parameter(description = "Merchant ID", required = true) @PathVariable UUID merchantId,
             @Parameter(description = "Store ID", required = true) @PathVariable UUID storeId,
             @RequestBody @Valid CreateStoreProductRequest request) {
         CreateStoreProductCmd createStoreProductCmd = storeProductRestMapper.fromCreateRequestToCmd(request);
         createStoreProductCmd.setMerchantId(MerchantId.of(merchantId));
         createStoreProductCmd.setStoreId(StoreId.of(storeId));
+        createStoreProductCmd.setActor(actor);
 
         StoreProductDetailDto storeProductDetailDto = createStoreProductUseCase.createProduct(createStoreProductCmd);
 
         return storeProductRestMapper.toStoreProductResponse(storeProductDetailDto);
     }
 
+    @SecurityRequirement(name = SecurityConfig.BEARER)
     @Operation(summary = "Update a product",
             description = "Full replace of a product: details, status, images and SKUs. Send the version from the last GET. "
                     + "SKUs are matched by code; codes left out are removed (their codes stay reserved in the store) and "
@@ -104,6 +114,9 @@ public class StoreProductController {
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Product updated (or already in the requested state)",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = StoreProductResponse.class))),
+            @ApiResponse(responseCode = "401", description = "No or invalid token", content = @Content),
+            @ApiResponse(responseCode = "403", description = "STAFF: only the OWNER or a MANAGER of the store", content = @Content),
+            @ApiResponse(responseCode = "503", description = "MEMBER_BUSY: the caller's membership is being changed, nothing written; try again (Retry-After)", content = @Content),
             @ApiResponse(responseCode = "400", description = "Invalid body: limits (100 SKUs, 20 images, 5000-character description), "
                     + "duplicate or blank SKU codes, a SKU id that does not match its code, or the SKU price rule", content = @Content),
             @ApiResponse(responseCode = "404", description = "Merchant, store or product not found", content = @Content),
@@ -114,7 +127,7 @@ public class StoreProductController {
     })
     @PutMapping("/merchants/{merchantId}/stores/{storeId}/products/{productId}")
     @ResponseStatus(HttpStatus.OK)
-    public StoreProductResponse update(
+    public StoreProductResponse update(@CurrentUser UserId actor,
             @Parameter(description = "Merchant ID", required = true) @PathVariable UUID merchantId,
             @Parameter(description = "Store ID", required = true) @PathVariable UUID storeId,
             @Parameter(description = "Product ID", required = true) @PathVariable UUID productId,
@@ -123,6 +136,7 @@ public class StoreProductController {
         cmd.setMerchantId(MerchantId.of(merchantId));
         cmd.setStoreId(StoreId.of(storeId));
         cmd.setProductId(ProductId.of(productId));
+        cmd.setActor(actor);
 
         return storeProductRestMapper.toStoreProductResponse(updateStoreProductUseCase.updateProduct(cmd));
     }
@@ -182,6 +196,7 @@ public class StoreProductController {
         return storeProductReviewDtos.map(storeProductRestMapper::toStoreProductPreviewResponse);
     }
 
+    @SecurityRequirement(name = SecurityConfig.BEARER)
     @Operation(summary = "Import store products",
             description = "Imports products from an Excel (.xlsx) file in the store's import folder in S3 "
                     + "({merchantId}/{storeId}/imports/{fileName} in the server's bucket; the client sends only the file "
@@ -192,6 +207,8 @@ public class StoreProductController {
             @ApiResponse(responseCode = "200", description = "SUCCESS, or FAILED with nothing written: a rule broken by the "
                     + "file's content (message says which) or an internal error (generic message)",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = ImportResult.class))),
+            @ApiResponse(responseCode = "401", description = "No or invalid token", content = @Content),
+            @ApiResponse(responseCode = "403", description = "STAFF: only the OWNER or a MANAGER of the store", content = @Content),
             @ApiResponse(responseCode = "400", description = "The file can't be read as an import file: too large, too many "
                     + "rows, too much text or formatting, missing sheet, bad header, a cell that is not a valid number or id; "
                     + "or a fileName that is not a plain file name (1-255 UTF-8 bytes, no / or \\, no control characters, "
@@ -203,11 +220,13 @@ public class StoreProductController {
             @ApiResponse(responseCode = "500", description = "Import bucket missing, access denied, or a temporary storage "
                     + "error", content = @Content),
             @ApiResponse(responseCode = "503", description = "The server stayed busy with other imports; retry after the "
-                    + "Retry-After seconds", content = @Content)
+                    + "Retry-After seconds; with the code MEMBER_BUSY: the caller's membership is being changed, nothing "
+                    + "written, try again", content = @Content)
     })
     @PostMapping("/merchants/{merchantId}/stores/{storeId}/products/import")
     @ResponseStatus(HttpStatus.OK)
-    public ImportResult importProducts(@Parameter(description = "Merchant id") @PathVariable UUID merchantId,
+    public ImportResult importProducts(@CurrentUser UserId actor,
+            @Parameter(description = "Merchant id") @PathVariable UUID merchantId,
                                        @Parameter(description = "Store id (must belong to the merchant)") @PathVariable UUID storeId,
                                        @Valid @RequestBody ImportStoreProductsRequest request) {
 
@@ -215,11 +234,13 @@ public class StoreProductController {
                 .merchantId(MerchantId.of(merchantId))
                 .storeId(StoreId.of(storeId))
                 .fileName(request.getFileName())
+                .actor(actor)
                 .build();
 
         return importStoreProductUseCase.execute(importStoreProductCmd);
     }
 
+    @SecurityRequirement(name = SecurityConfig.BEARER)
     @Operation(summary = "Get a presigned upload for an import file",
             description = "Returns a URL valid for 15 minutes (BR-CAT-17) to PUT one .xlsx file of exactly sizeBytes "
                     + "straight to the store's import folder in S3, with the returned headers; then call the import "
@@ -228,13 +249,15 @@ public class StoreProductController {
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Upload URL, headers to send, file name and expiry",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = ImportUploadResponse.class))),
+            @ApiResponse(responseCode = "401", description = "No or invalid token", content = @Content),
+            @ApiResponse(responseCode = "403", description = "STAFF: only the OWNER or a MANAGER of the store", content = @Content),
             @ApiResponse(responseCode = "400", description = "sizeBytes missing, not a whole number, below 1 or above the "
                     + "import limit (5 MB, BR-CAT-13)", content = @Content),
             @ApiResponse(responseCode = "404", description = "Merchant not found, or store not found for this merchant",
                     content = @Content)
     })
     @PostMapping("/merchants/{merchantId}/stores/{storeId}/products/import-uploads")
-    public ResponseEntity<ImportUploadResponse> createImportUpload(
+    public ResponseEntity<ImportUploadResponse> createImportUpload(@CurrentUser UserId actor,
             @Parameter(description = "Merchant id") @PathVariable UUID merchantId,
             @Parameter(description = "Store id (must belong to the merchant)") @PathVariable UUID storeId,
             @Valid @RequestBody CreateImportUploadRequest request) {
@@ -243,6 +266,7 @@ public class StoreProductController {
                 .merchantId(MerchantId.of(merchantId))
                 .storeId(StoreId.of(storeId))
                 .sizeBytes(request.getSizeBytes().longValueExact())
+                .actor(actor)
                 .build());
 
         return ResponseEntity.ok()

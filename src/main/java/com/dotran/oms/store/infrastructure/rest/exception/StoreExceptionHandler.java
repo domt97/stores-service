@@ -96,7 +96,7 @@ public class StoreExceptionHandler extends GlobalExceptionHandler {
     }
 
     /**
-     * A member write whose lock wait ran out (raised only by the member services, so no other endpoint changes): 503
+     * A member write whose lock wait ran out (or a seller write's, on the acting member's row): 503
      * {@code MEMBER_BUSY} with {@code Retry-After}, WARN without a stack trace.
      */
     @ExceptionHandler(value = {MemberBusyException.class})
@@ -114,8 +114,8 @@ public class StoreExceptionHandler extends GlobalExceptionHandler {
     }
 
     /**
-     * A 404 of the member endpoints (non-member, store not held, wrong invitation id): the usual body, logged at INFO
-     * without a stack trace so a flood of wrong ids does not fill the error log.
+     * A 404 of the access checks, on the member and the seller endpoints (non-member, store not held, wrong invitation
+     * id): the usual body, logged at INFO without a stack trace so a flood of wrong ids does not fill the error log.
      */
     @ExceptionHandler(value = {MemberAccessNotFoundException.class})
     @ResponseStatus(HttpStatus.NOT_FOUND)

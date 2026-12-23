@@ -6,6 +6,7 @@ import com.dotran.oms.store.application.command.store.CancelStoreAvailabilityCmd
 import com.dotran.oms.store.application.repository.MerchantRepository;
 import com.dotran.oms.store.application.repository.StoreAvailabilityRepository;
 import com.dotran.oms.store.application.repository.StoreRepository;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.store.application.usecase.store.CancelStoreAvailabilityUseCase;
 import com.dotran.oms.store.common.constants.Constants;
 import com.dotran.oms.store.domain.model.StoreAvailability;
@@ -23,13 +24,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Slf4j
 public class CancelStoreAvailabilityService implements CancelStoreAvailabilityUseCase {
 
+    private final SellerAccessGuard accessGuard;
     private final MerchantRepository merchantRepository;
     private final StoreRepository storeRepository;
     private final StoreAvailabilityRepository storeAvailabilityRepository;
 
     @Override
-    @Transactional
+    @Transactional(timeout = 10)
     public void cancel(CancelStoreAvailabilityCmd cmd) {
+        accessGuard.lockStoreEditor(cmd.merchantId(), cmd.storeId(), cmd.actor());
         log.info("CancelStoreAvailabilityService - cancel: START");
         if (!merchantRepository.existsById(cmd.merchantId())) {
             throw new NotFoundException(Constants.ERROR_MSG_MERCHANT_NOT_FOUND);

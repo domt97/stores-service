@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.storeproduct;
 
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.domain.id.ProductId;
 import com.dotran.oms.core.domain.id.SKU;
@@ -57,6 +58,7 @@ import static org.mockito.Mockito.when;
 @DisplayName("UpdateStoreProductService")
 class UpdateStoreProductServiceTest {
 
+    @Mock private SellerAccessGuard accessGuard;
     @Mock private StoreProductRepository repository;
     @Mock private MerchantRepository merchantRepository;
     @Mock private StoreRepository storeRepository;
@@ -76,7 +78,7 @@ class UpdateStoreProductServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new UpdateStoreProductService(repository, merchantRepository, storeRepository, outboxEventRepository,
+        service = new UpdateStoreProductService(accessGuard, repository, merchantRepository, storeRepository, outboxEventRepository,
                 mapper, outboxEventHelper);
         store = Store.builder().id(storeId).merchantId(storeOwner).build();
     }

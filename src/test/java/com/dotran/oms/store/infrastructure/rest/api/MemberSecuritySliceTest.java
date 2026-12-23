@@ -90,7 +90,7 @@ class MemberSecuritySliceTest {
     }
 
     @Test
-    @DisplayName("the new paths need a token even in optional mode: 401 with WWW-Authenticate and an ErrorResponse")
+    @DisplayName("the member and admin paths need a token: 401 with WWW-Authenticate and an ErrorResponse")
     void newPathsNeedToken() throws Exception {
         for (var request : List.of(get("/v1/store/me/memberships"), get("/v1/store/merchants/{m}/stores", M),
                 post("/v1/store/admin/merchants/{m}/owner", M).contentType(MediaType.APPLICATION_JSON).content("{}"),
@@ -108,10 +108,11 @@ class MemberSecuritySliceTest {
     }
 
     @Test
-    @DisplayName("existing endpoints keep working without a token (optional mode)")
-    void existingStillOpen() throws Exception {
-        when(getMerchant.getById(any())).thenReturn(mock(MerchantDto.class));
-        mvc.perform(get("/v1/store/merchants/{m}", M)).andExpect(status().isOk());
+    @DisplayName("the merchant's details need a token; the user reaches the use case, which decides")
+    void merchantDetails() throws Exception {
+        when(getMerchant.getById(any(), eq(UserId.of(SUB)))).thenReturn(mock(MerchantDto.class));
+        mvc.perform(get("/v1/store/merchants/{m}", M)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/v1/store/merchants/{m}", M).with(user())).andExpect(status().isOk());
     }
 
     @Test
@@ -206,19 +207,18 @@ class MemberSecuritySliceTest {
     }
 
     @Test
-    @DisplayName("registration: without a token the registrant is null (optional mode); with one it is the token's sub")
+    @DisplayName("registration: 401 without a token, nothing created; with one the registrant is the token's sub")
     void registration() throws Exception {
         when(createMerchant.create(any())).thenReturn(mock(MerchantDto.class));
         String content = "{\"code\":\"PHO\",\"name\":\"PhoMart\"}";
 
         mvc.perform(post("/v1/store/merchants").contentType(MediaType.APPLICATION_JSON).content(content))
-                .andExpect(status().isCreated());
+                .andExpect(status().isUnauthorized());
         mvc.perform(post("/v1/store/merchants").with(user()).contentType(MediaType.APPLICATION_JSON).content(content))
                 .andExpect(status().isCreated());
 
         ArgumentCaptor<CreateMerchantCmd> cmd = ArgumentCaptor.forClass(CreateMerchantCmd.class);
-        verify(createMerchant, org.mockito.Mockito.times(2)).create(cmd.capture());
-        assertThat(cmd.getAllValues().get(0).getRegistrant()).isNull();
-        assertThat(cmd.getAllValues().get(1).getRegistrant()).isEqualTo(UserId.of(SUB));
+        verify(createMerchant).create(cmd.capture());
+        assertThat(cmd.getValue().getRegistrant()).isEqualTo(UserId.of(SUB));
     }
 }

@@ -33,8 +33,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * The whole application: every handler has an entry in the expected access table below, so a new endpoint without a
- * decided access fails here; the new member endpoints answer per the table (401 without a token, 404 to a non-member,
- * 403 to a non-admin). That the existing seller endpoints answer 404 to a non-member is stores PR B (enforce).
+ * decided access fails here; the member and admin endpoints answer per the table (401 without a token, 404 to a
+ * non-member, 403 to a non-admin). The store, catalog and collection endpoints are called one by one, by every role, in
+ * {@link SellerAccessIT}, which fails when its list differs from this table.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
         "spring.flyway.schemas=store",
@@ -47,11 +48,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DisplayName("Endpoint access matrix")
 class EndpointAccessMatrixIT {
 
-    /** How each endpoint is reached in A1. */
+    /** Who may use each endpoint (BR-USR-06). */
     enum Access {
-        /** Existing endpoint, /v1 OPTIONAL until stores PR B. */
-        OPTIONAL,
-        /** Needs a user token in every mode. */
+        /** The storefront's reads: no token (BR-USR-05). */
+        ANONYMOUS,
+        /** Any member of the merchant. */
+        MEMBER,
+        /** Any member that holds the store. */
+        MEMBER_OF_STORE,
+        /** The OWNER, or a MANAGER that holds the store. */
+        EDITOR_OF_STORE,
+        /** The OWNER. */
+        OWNER_ONLY,
+        /** A user token; any further rule is the endpoint's own (registration, members, invitations). */
         AUTHENTICATED,
         /** platform-admin from an oms-admin token. */
         ADMIN,
@@ -61,32 +70,32 @@ class EndpointAccessMatrixIT {
 
     private static final Map<String, Access> EXPECTED = new TreeMap<>(Map.ofEntries(
             Map.entry("POST /internal/v1/store/merchants/{merchantId}/stores/{storeId}/order-quote", Access.INTERNAL),
-            Map.entry("POST /v1/store/merchants", Access.OPTIONAL),
-            Map.entry("GET /v1/store/merchants/{merchantId}", Access.OPTIONAL),
-            Map.entry("POST /v1/store/merchants/{merchantId}/stores", Access.OPTIONAL),
-            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}", Access.OPTIONAL),
-            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/availability", Access.OPTIONAL),
+            Map.entry("POST /v1/store/merchants", Access.AUTHENTICATED),
+            Map.entry("GET /v1/store/merchants/{merchantId}", Access.MEMBER),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores", Access.OWNER_ONLY),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}", Access.ANONYMOUS),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/availability", Access.EDITOR_OF_STORE),
             Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/availability/{storeAvailabilityId}/cancel",
-                    Access.OPTIONAL),
-            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/business-hours", Access.OPTIONAL),
-            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/close", Access.OPTIONAL),
-            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/collections", Access.OPTIONAL),
-            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/collections", Access.OPTIONAL),
-            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/collections/{collectionId}", Access.OPTIONAL),
+                    Access.EDITOR_OF_STORE),
+            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/business-hours", Access.EDITOR_OF_STORE),
+            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/close", Access.EDITOR_OF_STORE),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/collections", Access.MEMBER_OF_STORE),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/collections", Access.EDITOR_OF_STORE),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/collections/{collectionId}", Access.MEMBER_OF_STORE),
             Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/collections/{collectionId}/add-products",
-                    Access.OPTIONAL),
+                    Access.EDITOR_OF_STORE),
             Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/collections/{collectionId}/products",
-                    Access.OPTIONAL),
+                    Access.MEMBER_OF_STORE),
             Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/collections/{collectionId}/remove-products",
-                    Access.OPTIONAL),
-            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/configs", Access.OPTIONAL),
-            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/products", Access.OPTIONAL),
-            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/products/import", Access.OPTIONAL),
-            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/products/import-uploads", Access.OPTIONAL),
-            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/products/search", Access.OPTIONAL),
-            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/products/{productId}", Access.OPTIONAL),
-            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/products/{productId}", Access.OPTIONAL),
-            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/reopen", Access.OPTIONAL),
+                    Access.EDITOR_OF_STORE),
+            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/configs", Access.EDITOR_OF_STORE),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/products", Access.EDITOR_OF_STORE),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/products/import", Access.EDITOR_OF_STORE),
+            Map.entry("POST /v1/store/merchants/{merchantId}/stores/{storeId}/products/import-uploads", Access.EDITOR_OF_STORE),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/products/search", Access.ANONYMOUS),
+            Map.entry("GET /v1/store/merchants/{merchantId}/stores/{storeId}/products/{productId}", Access.ANONYMOUS),
+            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/products/{productId}", Access.EDITOR_OF_STORE),
+            Map.entry("PUT /v1/store/merchants/{merchantId}/stores/{storeId}/reopen", Access.EDITOR_OF_STORE),
             Map.entry("GET /v1/store/me/memberships", Access.AUTHENTICATED),
             Map.entry("GET /v1/store/merchants/{merchantId}/stores", Access.AUTHENTICATED),
             Map.entry("POST /v1/store/merchants/{merchantId}/invitations", Access.AUTHENTICATED),
@@ -98,6 +107,11 @@ class EndpointAccessMatrixIT {
             Map.entry("POST /v1/store/merchants/{merchantId}/members/{memberId}/remove", Access.AUTHENTICATED),
             Map.entry("POST /v1/store/admin/merchants/{merchantId}/owner", Access.ADMIN),
             Map.entry("POST /v1/store/admin/merchant-members/republish", Access.ADMIN)));
+
+    /** The handlers with this access. */
+    static List<String> handlers(Access access) {
+        return EXPECTED.entrySet().stream().filter(e -> e.getValue() == access).map(Map.Entry::getKey).toList();
+    }
 
     @DynamicPropertySource
     static void datasource(DynamicPropertyRegistry registry) {
@@ -253,17 +267,5 @@ class EndpointAccessMatrixIT {
                 || e.getFormattedMessage().contains(fakeCode));
         mvc.perform(post("/v1/store/invitations/accept").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"code\":\"" + code + "\"}")).andExpect(status().isUnauthorized());
-    }
-
-    @Test
-    @DisplayName("the exact GET …/stores rule leaves create-store and store detail open without a token (optional mode)")
-    void neighboursOfTheStoresRuleStayOpen() throws Exception {
-        UUID merchant = UUID.randomUUID();
-        // create store: reaches validation (400), not the security chain (401)
-        mvc.perform(post("/v1/store/merchants/{m}/stores", merchant).contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(status().isBadRequest());
-        // store detail: reaches the use case (404 for an unknown store), not 401
-        mvc.perform(get("/v1/store/merchants/{m}/stores/{s}", merchant, UUID.randomUUID()))
-                .andExpect(status().isNotFound());
     }
 }

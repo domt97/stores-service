@@ -40,6 +40,12 @@ public interface MerchantMemberRepository {
      */
     Optional<MerchantMember> lockShared(MerchantMemberId memberId, MerchantId merchantId);
 
+    /**
+     * {@link #lockShared} that waits at most {@code timeout} for the row and leaves the transaction's {@code lock_timeout}
+     * as it was, so the caller's own statements keep waiting as they did.
+     */
+    Optional<MerchantMember> lockSharedWithin(MerchantMemberId memberId, MerchantId merchantId, Duration timeout);
+
     /** How many of {@code storeIds} are stores of this merchant (an empty set is 0, no query). */
     int countStores(MerchantId merchantId, Set<StoreId> storeIds);
 
@@ -67,8 +73,14 @@ public interface MerchantMemberRepository {
     /** Deletes the member's {@code merchant_member_stores} rows (a removed or promoted member holds none). */
     void deleteStores(MerchantMemberId memberId, MerchantId merchantId);
 
-    /** The ACTIVE member of this merchant for this user, if any. */
+    /**
+     * The ACTIVE member of this merchant for this user, if any, <b>without its stores</b> (an empty set): enough for its id
+     * and role. To decide on a store use {@link #findActiveWithStores} or a locking read.
+     */
     Optional<MerchantMember> findActive(MerchantId merchantId, UserId userId);
+
+    /** As {@link #findActive}, with its stores read in the same statement; locks nothing. */
+    Optional<MerchantMember> findActiveWithStores(MerchantId merchantId, UserId userId);
 
     /** This user's ACTIVE memberships with their merchant's name, by merchant id, after {@code afterMerchantId}. */
     List<Membership> pageForUser(UserId userId, UUID afterMerchantId, int limit);

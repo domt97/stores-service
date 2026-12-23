@@ -1,5 +1,9 @@
 package com.dotran.oms.store.application.impex.product;
 
+import com.dotran.oms.store.application.config.ProductImportLimits;
+import com.dotran.oms.core.exception.ForbiddenException;
+import com.dotran.oms.core.domain.id.UserId;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.SKU;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
@@ -13,7 +17,6 @@ import com.dotran.oms.store.domain.model.StoreProduct;
 import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
 import org.mockito.InOrder;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -34,6 +37,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -48,21 +52,24 @@ class StoreProductImportHandlerTest {
     @Mock private OutboxEventRepository outboxEventRepository;
     @Mock private OutboxEventHelper outboxEventHelper;
     @Mock private PlatformTransactionManager transactionManager;
+    @Mock private SellerAccessGuard accessGuard;
 
     private StoreProductImportHandler handler;
 
     @BeforeEach
     void setUp() {
         handler = new StoreProductImportHandler(storeProductRepository,
-                outboxEventRepository, outboxEventHelper, new TransactionTemplate(transactionManager));
+                outboxEventRepository, outboxEventHelper, accessGuard,
+                transactionManager, new ProductImportLimits());
     }
 
+    private static final UserId ACTOR = UserId.of("kc-lan");
     private final MerchantId merchantId = MerchantId.newMerchantId();
     private final StoreId storeId = StoreId.newStoreId();
 
 
     private ProductImportContext context() {
-        return ProductImportContext.builder().merchantId(merchantId).storeId(storeId).build();
+        return ProductImportContext.builder().merchantId(merchantId).storeId(storeId).actor(ACTOR).build();
     }
 
     private ProductImportData validData() {
@@ -239,6 +246,21 @@ class StoreProductImportHandlerTest {
             ImportResult result = handler.execute(context(), data(List.of(p), List.of(sku), List.of(imageRow("REF-001"))));
 
             assertThat(result.getStatus()).isEqualTo(ImportResult.ImportStatus.SUCCESS);
+        }
+
+        @Test
+        @DisplayName("the importer is refused on its locked row, first thing in the transaction → rolled back, nothing saved")
+        void refusedInTheTransaction_savesNothing() {
+            doThrow(new ForbiddenException()).when(accessGuard).lockStoreEditor(merchantId, storeId, ACTOR);
+
+            assertThatThrownBy(() -> handler.execute(context(), validData())).isInstanceOf(ForbiddenException.class);
+
+            InOrder order = inOrder(transactionManager, accessGuard);
+            order.verify(transactionManager).getTransaction(argThat(d -> d.getTimeout() == 30));
+            order.verify(accessGuard).lockStoreEditor(merchantId, storeId, ACTOR);
+            order.verify(transactionManager).rollback(any());
+            verify(storeProductRepository, never()).saveAll(any());
+            verify(outboxEventRepository, never()).saveAll(any());
         }
 
         @Test

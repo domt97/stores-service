@@ -10,12 +10,14 @@ import com.dotran.oms.store.application.usecase.merchant.GetMerchantUseCase;
 import com.dotran.oms.store.infrastructure.rest.dto.request.CreateMerchantRequest;
 import com.dotran.oms.store.infrastructure.rest.dto.response.MerchantResponse;
 import com.dotran.oms.store.infrastructure.rest.mapper.MerchantRestMapper;
+import com.dotran.oms.store.infrastructure.security.SecurityConfig;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -41,33 +43,36 @@ public class MerchantController {
     private final GetMerchantUseCase getMerchantUseCase;
     private final MerchantRestMapper merchantRestMapper;
 
-    @Operation(summary = "Register a merchant", description = "A seller registers its company; the merchant is active immediately. With a token the signed-in user becomes its OWNER")
+    @SecurityRequirement(name = SecurityConfig.BEARER)
+    @Operation(summary = "Register a merchant", description = "A seller registers its company; the merchant is active immediately and the signed-in user becomes its OWNER")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "201", description = "Merchant registered",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = MerchantResponse.class))),
             @ApiResponse(responseCode = "400", description = "Invalid request body, or a user id that cannot be a member", content = @Content),
-            @ApiResponse(responseCode = "401", description = "Invalid token (no token is still accepted until sign-in is required)", content = @Content),
+            @ApiResponse(responseCode = "401", description = "No or invalid token", content = @Content),
             @ApiResponse(responseCode = "409", description = "Merchant code already exists", content = @Content)
     })
     @PostMapping("/merchants")
     @ResponseStatus(HttpStatus.CREATED)
-    public MerchantResponse registerMerchant(@CurrentUser(required = false) UserId registrant,
+    public MerchantResponse registerMerchant(@CurrentUser UserId registrant,
                                              @RequestBody @Valid CreateMerchantRequest request) {
         CreateMerchantCmd cmd = merchantRestMapper.fromRequestToCmd(request);
         cmd.setRegistrant(registrant);
         return merchantRestMapper.toMerchantResponse(createMerchantUseCase.create(cmd));
     }
 
-    @Operation(summary = "Get merchant", description = "Retrieves the merchant profile")
+    @SecurityRequirement(name = SecurityConfig.BEARER)
+    @Operation(summary = "Get merchant", description = "Retrieves the merchant profile. Any member; everyone else gets the 404 of an unknown merchant")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Merchant found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = MerchantResponse.class))),
+            @ApiResponse(responseCode = "401", description = "No or invalid token", content = @Content),
             @ApiResponse(responseCode = "404", description = "Merchant not found", content = @Content)
     })
     @GetMapping("/merchants/{merchantId}")
     @ResponseStatus(HttpStatus.OK)
-    public MerchantResponse getMerchant(
+    public MerchantResponse getMerchant(@CurrentUser UserId actor,
             @Parameter(description = "Merchant ID", required = true) @PathVariable UUID merchantId) {
-        return merchantRestMapper.toMerchantResponse(getMerchantUseCase.getById(MerchantId.of(merchantId)));
+        return merchantRestMapper.toMerchantResponse(getMerchantUseCase.getById(MerchantId.of(merchantId), actor));
     }
 }

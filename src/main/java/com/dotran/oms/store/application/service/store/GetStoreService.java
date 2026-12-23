@@ -24,6 +24,9 @@ public class GetStoreService implements GetStoreUseCase {
         Store store = storeRepository.findByMerchantIdAndStoreId(cmd.getMerchantId(), cmd.getStoreId())
                 .orElseThrow(StoreNotFoundException::new);
 
-        return storeDataMapper.toStoreDetailDto(store);
+        StoreDetailDto dto = storeDataMapper.toStoreDetailDto(store);
+        // Read without a sign-in (BR-USR-05): never the user id of whoever created the store.
+        dto.setOwnerId(null);
+        return dto;
     }
 }

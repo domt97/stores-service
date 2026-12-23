@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.collection;
 
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.page.DomainPageRequest;
@@ -34,6 +35,7 @@ import static org.mockito.Mockito.when;
 @DisplayName("GetCollectionProductsService")
 class GetCollectionProductsServiceTest {
 
+    @Mock private SellerAccessGuard accessGuard;
     @Mock private StoreRepository storeRepository;
     @Mock private StoreCollectionRepository storeCollectionRepository;
     @Mock private StoreProductRepository storeProductRepository;

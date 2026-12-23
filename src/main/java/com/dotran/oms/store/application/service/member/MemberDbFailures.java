@@ -9,8 +9,8 @@ import java.sql.SQLException;
 import java.util.Set;
 
 /**
- * Turns a lock wait that ran out into {@link MemberBusyException} (503 {@code MEMBER_BUSY}) for the member writes only;
- * every other endpoint keeps its own handling. Classified by SQL state, never by Spring's exception class: Spring
+ * Turns a lock wait that ran out into {@link MemberBusyException} (503 {@code MEMBER_BUSY}) for the member writes
+ * and for the lock {@link SellerAccessGuard} takes on the acting member; every other failure keeps its own handling. Classified by SQL state, never by Spring's exception class: Spring
  * reports a Postgres lock timeout as {@code UncategorizedSQLException} on JDBC paths, not {@code CannotAcquireLockException}.
  */
 @UtilityClass

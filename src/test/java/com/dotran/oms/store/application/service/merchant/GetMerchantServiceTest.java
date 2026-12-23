@@ -1,5 +1,7 @@
 package com.dotran.oms.store.application.service.merchant;
 
+import com.dotran.oms.core.domain.id.UserId;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.exception.NotFoundException;
 import com.dotran.oms.store.application.dto.MerchantDto;
@@ -25,6 +27,9 @@ import static org.mockito.Mockito.when;
 @DisplayName("GetMerchantService")
 class GetMerchantServiceTest {
 
+    private static final UserId ACTOR = UserId.of("kc-lan");
+
+    @Mock private SellerAccessGuard accessGuard;
     @Mock private MerchantRepository merchantRepository;
     @Mock private MerchantDataMapper merchantDataMapper;
 
@@ -40,7 +45,7 @@ class GetMerchantServiceTest {
         when(merchantRepository.findById(merchantId)).thenReturn(Optional.of(merchant));
         when(merchantDataMapper.toMerchantDto(merchant)).thenReturn(dto);
 
-        assertThat(getMerchantService.getById(merchantId)).isEqualTo(dto);
+        assertThat(getMerchantService.getById(merchantId, ACTOR)).isEqualTo(dto);
     }
 
     @Test
@@ -49,7 +54,7 @@ class GetMerchantServiceTest {
         MerchantId merchantId = MerchantId.newMerchantId();
         when(merchantRepository.findById(merchantId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> getMerchantService.getById(merchantId))
+        assertThatThrownBy(() -> getMerchantService.getById(merchantId, ACTOR))
                 .isInstanceOf(NotFoundException.class)
                 .hasMessage("Merchant not found");
         verifyNoInteractions(merchantDataMapper);

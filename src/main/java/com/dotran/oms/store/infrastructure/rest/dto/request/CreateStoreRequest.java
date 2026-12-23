@@ -29,7 +29,7 @@ public class CreateStoreRequest {
     @Size(max = 255)
     private String name;
 
-    @NotNull
+    /** Optional and unused (open question 31 in oms-workspace): the merchant's OWNER is its member (BR-MER-08). */
     private UUID ownerId;
 
     @Email

@@ -50,8 +50,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * The member list, edit and remove endpoints (stores A3) through the security chains and the error handlers (services
- * mocked): every path needs a token even in OPTIONAL mode (regression: the members path was missing from
- * {@code authenticated-paths}); the error codes and bodies. The policy itself is the service test's and Postgres's.
+ * mocked): every path needs a token (that they also stay in {@code authenticated-paths} is
+ * {@code SecurityConfigPropertiesTest}); the error codes and bodies. The policy itself is the service test's and Postgres's.
  */
 @WebMvcTest(controllers = MerchantMemberController.class, properties = {
         "oms.security.issuer-uri=http://idp.test/realms/oms",
@@ -79,7 +79,7 @@ class MemberManagementSliceTest {
     }
 
     @Test
-    @DisplayName("no token → 401 on …/members, PUT …/members/{id} and …/remove, also HEAD (OPTIONAL mode); no use case runs")
+    @DisplayName("no token → 401 on …/members, PUT …/members/{id} and …/remove, also HEAD; no use case runs")
     void tokenRequired() throws Exception {
         mvc.perform(get("/v1/store/merchants/{m}/members", M)).andExpect(status().isUnauthorized())
                 .andExpect(header().string("WWW-Authenticate", "Bearer"))

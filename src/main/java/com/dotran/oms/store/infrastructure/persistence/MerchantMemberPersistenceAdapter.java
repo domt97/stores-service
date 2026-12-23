@@ -80,6 +80,14 @@ public class MerchantMemberPersistenceAdapter implements MerchantMemberRepositor
             "DELETE FROM merchant_member_stores WHERE member_id = :id AND merchant_id = :merchantId";
     private static final String ACTIVE_BY_USER = "SELECT " + COLUMNS + " FROM merchant_members "
             + "WHERE merchant_id = :merchantId AND user_id = :userId AND status = 'ACTIVE'";
+    private static final String ACTIVE_BY_USER_WITH_STORES = """
+            SELECT mm.id, mm.merchant_id, mm.user_id, mm.role, mm.status, mm.version, mm.created_at, mm.updated_at,
+                   mm.updated_by_user_id,
+                   ARRAY(SELECT ms.store_id FROM merchant_member_stores ms
+                         WHERE ms.merchant_id = :merchantId AND ms.member_id = mm.id) AS store_ids
+            FROM merchant_members mm
+            WHERE mm.merchant_id = :merchantId AND mm.user_id = :userId AND mm.status = 'ACTIVE'
+            """;
     private static final String PAGE_FOR_USER = """
             SELECT mm.id, mm.merchant_id, m.name, mm.role
             FROM merchant_members mm JOIN merchants m ON m.id = mm.merchant_id
@@ -154,7 +162,11 @@ public class MerchantMemberPersistenceAdapter implements MerchantMemberRepositor
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void applyLockTimeout(Duration timeout) {
-        jdbc.getJdbcTemplate().queryForList("SELECT set_config('lock_timeout', ?, true)", timeout.toMillis() + "ms");
+        setLockTimeout(timeout.toMillis() + "ms");
+    }
+
+    private void setLockTimeout(String value) {
+        jdbc.getJdbcTemplate().queryForList("SELECT set_config('lock_timeout', ?, true)", value);
     }
 
     @Override
@@ -187,6 +199,17 @@ public class MerchantMemberPersistenceAdapter implements MerchantMemberRepositor
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<MerchantMember> lockShared(MerchantMemberId memberId, MerchantId merchantId) {
         return lockWith(LOCK_MEMBER_SHARED, memberId, merchantId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<MerchantMember> lockSharedWithin(MerchantMemberId memberId, MerchantId merchantId, Duration timeout) {
+        String previous = jdbc.getJdbcTemplate().queryForObject("SELECT current_setting('lock_timeout')", String.class);
+        applyLockTimeout(timeout);
+        // No finally: when the lock fails the transaction is aborted, and the rollback drops the setting.
+        Optional<MerchantMember> locked = lockWith(LOCK_MEMBER_SHARED, memberId, merchantId);
+        setLockTimeout(previous);
+        return locked;
     }
 
     @Override
@@ -267,6 +290,12 @@ public class MerchantMemberPersistenceAdapter implements MerchantMemberRepositor
     public Optional<MerchantMember> findActive(MerchantId merchantId, UserId userId) {
         return jdbc.query(ACTIVE_BY_USER, merchant(merchantId).addValue("userId", userId.getValue()),
                 (rs, n) -> row(rs, Set.of())).stream().findFirst();
+    }
+
+    @Override
+    public Optional<MerchantMember> findActiveWithStores(MerchantId merchantId, UserId userId) {
+        return jdbc.query(ACTIVE_BY_USER_WITH_STORES, merchant(merchantId).addValue("userId", userId.getValue()),
+                (rs, n) -> row(rs, storeIds(rs.getArray("store_ids")))).stream().findFirst();
     }
 
     @Override

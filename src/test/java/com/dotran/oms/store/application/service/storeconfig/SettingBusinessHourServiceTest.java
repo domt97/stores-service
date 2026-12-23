@@ -1,5 +1,7 @@
 package com.dotran.oms.store.application.service.storeconfig;
 
+import com.dotran.oms.core.domain.id.UserId;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.exception.BusinessException;
@@ -36,6 +38,9 @@ import static org.mockito.Mockito.when;
 @DisplayName("SettingBusinessHourService")
 class SettingBusinessHourServiceTest {
 
+    private static final UserId ACTOR = UserId.of("kc-lan");
+
+    @Mock private SellerAccessGuard accessGuard;
     @Mock private StoreRepository storeRepository;
     @Mock private StoreDataMapper storeDataMapper;
 
@@ -75,7 +80,7 @@ class SettingBusinessHourServiceTest {
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> settingBusinessHourService
-                .setupBusinessHour(merchantId.getValue(), storeId.getValue(), cmdsForAllDays()))
+                .setupBusinessHour(merchantId.getValue(), storeId.getValue(), cmdsForAllDays(), ACTOR))
                 .isInstanceOf(StoreNotFoundException.class);
     }
 
@@ -98,7 +103,7 @@ class SettingBusinessHourServiceTest {
                 .collect(Collectors.toList());
 
         assertThatThrownBy(() -> settingBusinessHourService
-                .setupBusinessHour(merchantId.getValue(), storeId.getValue(), incompleteCmds))
+                .setupBusinessHour(merchantId.getValue(), storeId.getValue(), incompleteCmds, ACTOR))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -119,7 +124,7 @@ class SettingBusinessHourServiceTest {
         when(storeDataMapper.toStoreDetailDto(updatedStore)).thenReturn(expectedDto);
 
         StoreDetailDto result = settingBusinessHourService
-                .setupBusinessHour(merchantId.getValue(), storeId.getValue(), cmdsForAllDays());
+                .setupBusinessHour(merchantId.getValue(), storeId.getValue(), cmdsForAllDays(), ACTOR);
 
         assertThat(result).isEqualTo(expectedDto);
     }

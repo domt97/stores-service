@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.store;
 
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.exception.BusinessException;
@@ -31,6 +32,7 @@ import static org.mockito.Mockito.when;
 @DisplayName("ReopenStoreService")
 class ReopenStoreServiceTest {
 
+    @Mock private SellerAccessGuard accessGuard;
     @Mock private StoreRepository storeRepository;
     @Mock private StoreDataMapper storeDataMapper;
 

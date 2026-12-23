@@ -13,6 +13,7 @@ import com.dotran.oms.store.application.repository.MerchantRepository;
 import com.dotran.oms.store.application.repository.OutboxEventRepository;
 import com.dotran.oms.store.application.repository.StoreProductRepository;
 import com.dotran.oms.store.application.repository.StoreRepository;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.store.application.usecase.storeproduct.UpdateStoreProductUseCase;
 import com.dotran.oms.store.common.constants.Constants;
 import com.dotran.oms.store.common.id.ProductSkuId;
@@ -47,6 +48,7 @@ import java.util.stream.Collectors;
 @Slf4j
 public class UpdateStoreProductService implements UpdateStoreProductUseCase {
 
+    private final SellerAccessGuard accessGuard;
     private final StoreProductRepository repository;
     private final MerchantRepository merchantRepository;
     private final StoreRepository storeRepository;
@@ -55,8 +57,9 @@ public class UpdateStoreProductService implements UpdateStoreProductUseCase {
     private final OutboxEventHelper outboxEventHelper;
 
     @Override
-    @Transactional
+    @Transactional(timeout = 10)
     public StoreProductDetailDto updateProduct(UpdateStoreProductCmd cmd) {
+        accessGuard.lockStoreEditor(cmd.getMerchantId(), cmd.getStoreId(), cmd.getActor());
         if (!merchantRepository.existsById(cmd.getMerchantId())) {
             throw new NotFoundException(Constants.ERROR_MSG_MERCHANT_NOT_FOUND);
         }

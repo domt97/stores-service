@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.store;
 
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.exception.NotFoundException;
 import com.dotran.oms.store.common.constants.Constants;
 import com.dotran.oms.store.application.repository.StoreRepository;
@@ -35,6 +36,7 @@ import static org.mockito.Mockito.when;
 @DisplayName("AddStoreAvailabilityService")
 class AddStoreAvailabilityServiceTest {
 
+    @Mock private SellerAccessGuard accessGuard;
     @Mock private MerchantRepository merchantRepository;
     @Mock private StoreRepository storeRepository;
     @Mock private StoreAvailabilityRepository storeAvailabilityRepository;

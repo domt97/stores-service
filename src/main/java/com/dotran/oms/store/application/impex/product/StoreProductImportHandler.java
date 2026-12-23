@@ -6,19 +6,21 @@ import com.dotran.oms.core.exception.ValidationException;
 import com.dotran.oms.core.io.template.imp.AbstractImportTemplate;
 import com.dotran.oms.core.io.template.imp.ImportResult;
 import com.dotran.oms.core.util.CollectionUtils;
+import com.dotran.oms.store.application.config.ProductImportLimits;
 import com.dotran.oms.store.application.event.OutboxEventHelper;
 import com.dotran.oms.store.application.repository.OutboxEventRepository;
 import com.dotran.oms.store.application.repository.StoreProductRepository;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.store.common.constants.Constants;
 import com.dotran.oms.store.common.id.ProductSkuId;
-import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
 import com.dotran.oms.store.domain.event.OutboxEvent;
+import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
 import com.dotran.oms.store.domain.model.ProductImage;
 import com.dotran.oms.store.domain.model.ProductSku;
 import com.dotran.oms.store.domain.model.StoreProduct;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -35,7 +37,6 @@ import java.util.stream.Collectors;
  * merchant exists and the store belongs to it.
  */
 @Component
-@RequiredArgsConstructor
 @Slf4j
 public class StoreProductImportHandler extends
         AbstractImportTemplate<ProductImportContext, ProductImportData, ProductImportRequest> {
@@ -48,7 +49,21 @@ public class StoreProductImportHandler extends
     private final StoreProductRepository storeProductRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final OutboxEventHelper outboxEventHelper;
+    private final SellerAccessGuard accessGuard;
+    /** Its own template: the timeout must not reach the application's shared one. */
     private final TransactionTemplate transactionTemplate;
+
+    public StoreProductImportHandler(StoreProductRepository storeProductRepository,
+                                     OutboxEventRepository outboxEventRepository, OutboxEventHelper outboxEventHelper,
+                                     SellerAccessGuard accessGuard, PlatformTransactionManager transactionManager,
+                                     ProductImportLimits limits) {
+        this.storeProductRepository = storeProductRepository;
+        this.outboxEventRepository = outboxEventRepository;
+        this.outboxEventHelper = outboxEventHelper;
+        this.accessGuard = accessGuard;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.transactionTemplate.setTimeout((int) limits.getWriteTimeout().toSeconds());
+    }
 
     @Override
     protected void validate(ProductImportContext context, ProductImportData data) {
@@ -239,6 +254,10 @@ public class StoreProductImportHandler extends
      * products are never stored without their events (workspace rule 2). The template calls this method on
      * {@code this}, which bypasses the Spring proxy, so {@code @Transactional} would be ignored here — the transaction
      * is opened with {@link TransactionTemplate}. Validation and transform run before it, outside.
+     * <p>
+     * The first statement locks the importer's member row and decides on it (M5): someone removed while the file was read
+     * writes nothing. The lock lasts as long as the insert, so an edit or removal of that member meanwhile answers 503
+     * {@code MEMBER_BUSY}; the transaction timeout bounds both.
      */
     @Override
     protected ImportResult process(ProductImportContext context, ProductImportRequest request) {
@@ -246,6 +265,7 @@ public class StoreProductImportHandler extends
         List<StoreProduct> storeProductList = request.getProducts();
 
         List<StoreProduct> savedProductList = transactionTemplate.execute(status -> {
+            accessGuard.lockStoreEditor(context.getMerchantId(), context.getStoreId(), context.getActor());
             List<StoreProduct> saved = storeProductRepository.saveAll(storeProductList);
             if (CollectionUtils.isEmpty(saved)) {
                 log.warn("No products were imported, no outbox events written.");

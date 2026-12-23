@@ -1,5 +1,10 @@
 package com.dotran.oms.store.application.service.impex;
 
+import com.dotran.oms.store.domain.exception.MemberBusyException;
+import com.dotran.oms.store.domain.exception.MemberAccessNotFoundException;
+import com.dotran.oms.core.exception.ForbiddenException;
+import com.dotran.oms.core.domain.id.UserId;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.exception.BusinessException;
@@ -47,6 +52,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -59,6 +66,9 @@ import static org.mockito.Mockito.when;
 @DisplayName("ImportProductService")
 class ImportProductServiceTest {
 
+    private static final UserId ACTOR = UserId.of("kc-lan");
+
+    @Mock private SellerAccessGuard accessGuard;
     @Mock private MerchantRepository merchantRepository;
     @Mock private StoreRepository storeRepository;
     @Mock private StoreProductImportReader storeProductImportReader;
@@ -70,6 +80,7 @@ class ImportProductServiceTest {
             .fileName("products.xlsx")
             .merchantId(MerchantId.newMerchantId())
             .storeId(StoreId.newStoreId())
+            .actor(ACTOR)
             .build();
 
     @BeforeEach
@@ -77,7 +88,7 @@ class ImportProductServiceTest {
         limits.setPermits(1);
         limits.setSlotWaitSeconds(5);
         limits.setRetryAfterSeconds(7);
-        importProductService = new ImportProductService(merchantRepository, storeRepository, storeProductImportReader,
+        importProductService = new ImportProductService(accessGuard, merchantRepository, storeRepository, storeProductImportReader,
                 productImportHandler, limits);
     }
 
@@ -101,12 +112,15 @@ class ImportProductServiceTest {
         assertThat(result.getTotalRecords()).isEqualTo(3);
         assertThat(result.getStartedAt()).isNotNull();
         assertThat(result.getCompletedAt()).isNotNull();
-        InOrder order = inOrder(merchantRepository, storeRepository, storeProductImportReader, productImportHandler);
+        InOrder order = inOrder(accessGuard, merchantRepository, storeRepository, storeProductImportReader, productImportHandler);
+        order.verify(accessGuard).requireStoreEditor(cmd.getMerchantId(), cmd.getStoreId(), ACTOR);
         order.verify(merchantRepository).existsById(cmd.getMerchantId());
         order.verify(storeRepository).existsByMerchantIdAndStoreId(cmd.getMerchantId(), cmd.getStoreId());
+        order.verify(accessGuard).requireStoreEditor(cmd.getMerchantId(), cmd.getStoreId(), ACTOR); // after the slot wait
         order.verify(storeProductImportReader).read(cmd.getMerchantId(), cmd.getStoreId(), ImportFileName.of("products.xlsx"));
         order.verify(productImportHandler).execute(
-                argThat(ctx -> ctx.getMerchantId().equals(cmd.getMerchantId()) && ctx.getStoreId().equals(cmd.getStoreId())),
+                argThat(ctx -> ctx.getMerchantId().equals(cmd.getMerchantId()) && ctx.getStoreId().equals(cmd.getStoreId())
+                        && ctx.getActor().equals(ACTOR)),
                 eq(data));
     }
 
@@ -121,6 +135,53 @@ class ImportProductServiceTest {
         verify(storeRepository, never()).existsByMerchantIdAndStoreId(any(), any());
         verify(storeProductImportReader, never()).read(any(), any(), any());
         verify(productImportHandler, never()).execute(any(), any());
+    }
+
+    @Test
+    @DisplayName("a caller without access → its own error before any lookup, slot or file read; no slot or store stays taken")
+    void refusedCaller_touchesNothing() {
+        doThrow(new ForbiddenException()).when(accessGuard)
+                .requireStoreEditor(cmd.getMerchantId(), cmd.getStoreId(), ACTOR);
+
+        // twice: a store left marked as importing would answer 409 the second time
+        assertThatThrownBy(() -> importProductService.execute(cmd)).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> importProductService.execute(cmd)).isInstanceOf(ForbiddenException.class);
+
+        verifyNoInteractions(merchantRepository, storeRepository, storeProductImportReader, productImportHandler);
+    }
+
+    @Test
+    @DisplayName("access lost while waiting for a slot → 404, the file is never read, the store and the slot are free again")
+    void accessLostDuringTheWait() {
+        merchantAndStoreExist();
+        doNothing().doThrow(new MemberAccessNotFoundException(Constants.ERROR_MSG_MERCHANT_NOT_FOUND)).doNothing()
+                .when(accessGuard).requireStoreEditor(cmd.getMerchantId(), cmd.getStoreId(), ACTOR);
+
+        assertThatThrownBy(() -> importProductService.execute(cmd)).isInstanceOf(MemberAccessNotFoundException.class);
+        verifyNoInteractions(storeProductImportReader, productImportHandler);
+
+        when(storeProductImportReader.read(any(), any(), any())).thenReturn(mock(ProductImportData.class));
+        when(productImportHandler.execute(any(), any()))
+                .thenReturn(ImportResult.builder().status(ImportResult.ImportStatus.SUCCESS).build());
+        assertThat(importProductService.execute(cmd).getStatus()).isEqualTo(ImportResult.ImportStatus.SUCCESS);
+    }
+
+    static Stream<Arguments> callerErrors() {
+        return Stream.of(
+                Arguments.of(new ForbiddenException()),
+                Arguments.of(new MemberAccessNotFoundException(Constants.ERROR_MSG_STORE_NOT_FOUND)),
+                Arguments.of(new MemberBusyException(new RuntimeException("lock timeout"))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("callerErrors")
+    @DisplayName("access refused in the writing transaction → the error itself (403, 404, 503), never 200 FAILED")
+    void refusedInTheTransaction_isNotAFailedFile(RuntimeException error) {
+        merchantAndStoreExist();
+        when(storeProductImportReader.read(any(), any(), any())).thenReturn(mock(ProductImportData.class));
+        when(productImportHandler.execute(any(), any())).thenThrow(error);
+
+        assertThatThrownBy(() -> importProductService.execute(cmd)).isSameAs(error);
     }
 
     @ParameterizedTest

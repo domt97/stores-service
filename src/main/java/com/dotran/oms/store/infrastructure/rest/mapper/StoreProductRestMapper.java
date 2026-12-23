@@ -30,6 +30,7 @@ public abstract class StoreProductRestMapper {
 
     @Mapping(target = "categoryId", expression = "java(idMapper.toCategoryId(request.getCategoryId()))")
     @Mapping(target = "skus", source = "skus", qualifiedByName = "fromCreateProductSkuRequestList")
+    @Mapping(target = "actor", ignore = true) // set by the controller
     public abstract CreateStoreProductCmd fromCreateRequestToCmd(CreateStoreProductRequest request);
 
     @Mapping(target = "sku", expression = "java(idMapper.toSKU(request.getSku()))")
@@ -48,6 +49,7 @@ public abstract class StoreProductRestMapper {
     @Mapping(target = "merchantId", ignore = true)
     @Mapping(target = "storeId", ignore = true)
     @Mapping(target = "productId", ignore = true)
+    @Mapping(target = "actor", ignore = true) // set by the controller
     public abstract UpdateStoreProductCmd fromUpdateRequestToCmd(UpdateStoreProductRequest request);
 
     @Mapping(target = "sku", expression = "java(idMapper.toSKU(request.getSku()))")

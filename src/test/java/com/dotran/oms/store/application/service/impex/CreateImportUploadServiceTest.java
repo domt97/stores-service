@@ -1,5 +1,7 @@
 package com.dotran.oms.store.application.service.impex;
 
+import com.dotran.oms.core.domain.id.UserId;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.exception.NotFoundException;
@@ -42,6 +44,9 @@ import static org.mockito.Mockito.when;
 @DisplayName("CreateImportUploadService (BR-CAT-17)")
 class CreateImportUploadServiceTest {
 
+    private static final UserId ACTOR = UserId.of("kc-lan");
+
+    @Mock private SellerAccessGuard accessGuard;
     @Mock private MerchantRepository merchantRepository;
     @Mock private StoreRepository storeRepository;
     @Mock private ImportUploadSigner signer;
@@ -56,11 +61,11 @@ class CreateImportUploadServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new CreateImportUploadService(merchantRepository, storeRepository, signer, limits);
+        service = new CreateImportUploadService(accessGuard, merchantRepository, storeRepository, signer, limits);
     }
 
     private CreateImportUploadCmd cmd(long size) {
-        return CreateImportUploadCmd.builder().merchantId(merchantId).storeId(storeId).sizeBytes(size).build();
+        return CreateImportUploadCmd.builder().merchantId(merchantId).storeId(storeId).sizeBytes(size).actor(ACTOR).build();
     }
 
     private void merchantAndStoreExist() {
@@ -75,6 +80,18 @@ class CreateImportUploadServiceTest {
         assertThatThrownBy(() -> service.create(cmd(size)))
                 .isInstanceOf(ValidationException.class)
                 .hasMessage(String.format(Constants.ERROR_MSG_IMPORT_UPLOAD_SIZE_INVALID, limits.getMaxBytes()));
+
+        verifyNoInteractions(accessGuard, merchantRepository, storeRepository, signer);
+    }
+
+    @Test
+    @DisplayName("a caller without access → its own error, no lookup, nothing signed")
+    void refusedCaller_nothingSigned() {
+        org.mockito.Mockito.doThrow(new com.dotran.oms.core.exception.ForbiddenException()).when(accessGuard)
+                .requireStoreEditor(merchantId, storeId, ACTOR);
+
+        assertThatThrownBy(() -> service.create(cmd(100)))
+                .isInstanceOf(com.dotran.oms.core.exception.ForbiddenException.class);
 
         verifyNoInteractions(merchantRepository, storeRepository, signer);
     }
