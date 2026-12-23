@@ -12,10 +12,17 @@ import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
 import com.dotran.oms.store.domain.exception.MerchantCodeAlreadyExistsException;
 import com.dotran.oms.store.domain.exception.StoreAlreadyClosedException;
 import com.dotran.oms.store.domain.exception.StoreNotFoundException;
+import com.dotran.oms.store.infrastructure.metrics.AccessRefusalMetrics;
+import com.dotran.oms.core.exception.ForbiddenException;
 import com.dotran.oms.core.rest.ErrorResponse;
 import com.dotran.oms.core.rest.GlobalExceptionHandler;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,9 +32,21 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.time.Instant;
 
+/**
+ * stores-service's error answers, ahead of oms-core's advice (HIGHEST_PRECEDENCE: with two advices of the same type,
+ * which one runs first is otherwise undefined). Every refusal of an access check ends here, so it is counted here
+ * ({@link AccessRefusalMetrics}); without a {@link MeterRegistry} ({@code @WebMvcTest} slices) into a throwaway one.
+ */
 @RestControllerAdvice
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @Slf4j
 public class StoreExceptionHandler extends GlobalExceptionHandler {
+
+    private final AccessRefusalMetrics refusals;
+
+    public StoreExceptionHandler(ObjectProvider<MeterRegistry> registries) {
+        this.refusals = new AccessRefusalMetrics(registries.getIfAvailable(SimpleMeterRegistry::new));
+    }
 
     @ExceptionHandler(value = {StoreNotFoundException.class})
     @ResponseStatus(HttpStatus.NOT_FOUND)
@@ -101,6 +120,7 @@ public class StoreExceptionHandler extends GlobalExceptionHandler {
      */
     @ExceptionHandler(value = {MemberBusyException.class})
     public ResponseEntity<ErrorResponse> memberBusy(MemberBusyException ex, HttpServletRequest request) {
+        refusals.busy();
         log.warn("Member write busy: {}", ex.getCause() == null ? "-" : ex.getCause().getClass().getSimpleName());
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .header(HttpHeaders.RETRY_AFTER, String.valueOf(MemberBusyException.RETRY_AFTER_SECONDS))
@@ -120,8 +140,18 @@ public class StoreExceptionHandler extends GlobalExceptionHandler {
     @ExceptionHandler(value = {MemberAccessNotFoundException.class})
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public ErrorResponse memberAccessNotFound(MemberAccessNotFoundException ex, HttpServletRequest request) {
+        refusals.notFound();
         log.info("Member access 404: {}", ex.getMessage());
         return errorResponse(HttpStatus.NOT_FOUND, ex, request);
+    }
+
+    /** The role does not allow the action: oms-core's 403, counted. */
+    @Override
+    @ExceptionHandler(value = {ForbiddenException.class})
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public ErrorResponse forbiddenException(ForbiddenException ex, HttpServletRequest request) {
+        refusals.forbidden();
+        return super.forbiddenException(ex, request);
     }
 
     /** A 409 of the invitation flow with its code (INVITATION_USED, …); INFO, no stack trace. */

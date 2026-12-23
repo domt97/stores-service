@@ -1,16 +1,20 @@
 package com.dotran.oms.store.member;
 
 import com.jayway.jsonpath.JsonPath;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.ThrowingSupplier;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -24,6 +28,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 /** Who may use each seller endpoint (BR-USR-06), refused and allowed, through the whole application. */
 @DisplayName("Seller endpoints: who may use them")
 class SellerAccessIT extends SellerApplicationIT {
+
+    @Autowired private MeterRegistry registry;
 
     private static final String NO_MERCHANT = "404 Merchant not found";
     private static final String NO_STORE = "404 Store not found";
@@ -133,6 +139,36 @@ class SellerAccessIT extends SellerApplicationIT {
         for (String user : List.of(OWNER, MANAGER, STAFF, MANAGER_ELSEWHERE, STAFF_ELSEWHERE)) {
             assertThat(call(GET_MERCHANT, user).getStatus()).as(user).isEqualTo(200);
         }
+    }
+
+    /** Every refusal counter by {@code name{reason}}. The registry lives as long as the shared context: compare. */
+    private Map<String, Double> counters() {
+        Map<String, Double> counts = new TreeMap<>();
+        for (String name : List.of("store.security.denied", "store.access.denied", "store.member.busy")) {
+            registry.get(name).counters().forEach(c -> counts.put(name + c.getId().getTags(), c.count()));
+        }
+        return counts;
+    }
+
+    private void countsOnly(String counter, int status, ThrowingSupplier<MockHttpServletResponse> call) throws Throwable {
+        Map<String, Double> expected = counters();
+        assertThat(expected).containsKey(counter);
+        expected.merge(counter, 1.0, Double::sum);
+        assertThat(call.get().getStatus()).isEqualTo(status);
+        assertThat(counters()).isEqualTo(expected);
+    }
+
+    @Test
+    @DisplayName("each refusal raises exactly one counter; a 403 of the chain is not also one of the access check")
+    void refusalsAreCounted() throws Throwable {
+        countsOnly("store.access.denied[tag(reason=NOT_FOUND)]", 404, () -> call(CLOSE, STRANGER));
+        countsOnly("store.access.denied[tag(reason=FORBIDDEN)]", 403, () -> call(CLOSE, STAFF));
+        countsOnly("store.security.denied[tag(reason=MISSING_TOKEN)]", 401, () -> call(CLOSE, null));
+        countsOnly("store.security.denied[tag(reason=FORBIDDEN)]", 403, () -> perform(OWNER, HttpMethod.POST,
+                "/v1/store/admin/merchants/" + merchant + "/owner", "{\"userId\": \"kc-next\"}"));
+        Map<String, Double> before = counters();
+        assertThat(call(CLOSE, OWNER).getStatus()).isEqualTo(200);
+        assertThat(counters()).isEqualTo(before);
     }
 
     @Test

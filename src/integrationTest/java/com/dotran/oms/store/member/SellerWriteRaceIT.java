@@ -14,6 +14,7 @@ import com.dotran.oms.store.application.usecase.store.CloseStoreUseCase;
 import com.dotran.oms.store.common.id.MerchantMemberId;
 import com.dotran.oms.store.support.Concurrency;
 import com.jayway.jsonpath.JsonPath;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,7 @@ class SellerWriteRaceIT extends SellerApplicationIT {
     @Autowired private EditMemberUseCase edit;
     @Autowired private AssignMerchantOwnerUseCase assign;
     @Autowired private SellerAccessGuard guard;
+    @Autowired private MeterRegistry registry;
     private final ExecutorService pool = Executors.newFixedThreadPool(8);
 
     @AfterEach
@@ -91,6 +93,7 @@ class SellerWriteRaceIT extends SellerApplicationIT {
     void everyWriteLocksTheActor() throws Exception {
         List<Endpoint> writes = lockingWrites();
         Map<String, String> before = content();
+        double busy = registry.get("store.member.busy").counter().count();
         CountDownLatch release = new CountDownLatch(1);
         Future<?> holder = held(() -> jdbc.queryForList(LOCK_ROW, memberIds.get(OWNER)), release);
         Map<Endpoint, Future<MockHttpServletResponse>> answers = new LinkedHashMap<>();
@@ -107,6 +110,7 @@ class SellerWriteRaceIT extends SellerApplicationIT {
             release.countDown();
         }
         holder.get(5, TimeUnit.SECONDS);
+        assertThat(registry.get("store.member.busy").counter().count() - busy).as("one per 503").isEqualTo(writes.size());
         assertThat(content()).isEqualTo(before);
         assertThat(published()).isZero();
     }

@@ -42,6 +42,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import java.util.List;
 import java.util.UUID;
@@ -52,6 +53,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -66,6 +68,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers = {StoreController.class, StoreConfigController.class, StoreCollectionController.class,
         StoreProductController.class},
         properties = {
+                "local.management.port=9048", "local.server.port=8048",
                 "oms.security.issuer-uri=http://idp.test/realms/oms",
                 "oms.security.jwk-set-uri=http://idp.test/realms/oms/certs"
         })
@@ -135,6 +138,29 @@ class SellerSecuritySliceTest {
         when(searchProducts.search(any(), any())).thenReturn(PagedResult.<com.dotran.oms.store.application.dto
                 .StoreProductReviewDto>builder().content(List.of()).build());
         mvc.perform(request(HttpMethod.GET, STORE + path)).andExpect(status().isOk());
+    }
+
+    /** The port of the socket the request arrived on, which no header can change. */
+    private static RequestPostProcessor localPort(int port) {
+        return request -> {
+            request.setLocalPort(port);
+            return request;
+        };
+    }
+
+    @Test
+    @DisplayName("actuator: main port 401, also with a spoofed Host …:9048; management port: only health and metrics pass")
+    void actuator() throws Exception {
+        for (String path : List.of("/actuator/health", "/actuator/metrics")) {
+            mvc.perform(get(path).with(localPort(8048))).andExpect(status().isUnauthorized());
+            mvc.perform(get(path).with(localPort(8048)).header("Host", "stores.internal:9048"))
+                    .andExpect(status().isUnauthorized());
+            // passed the chain; this slice has no actuator endpoint
+            mvc.perform(get(path).with(localPort(9048))).andExpect(status().isNotFound());
+        }
+        for (String path : List.of("/actuator", "/actuator/env", "/actuator/heapdump", "/nope")) {
+            mvc.perform(get(path).with(localPort(9048))).andExpect(status().isUnauthorized());
+        }
     }
 
     @Test

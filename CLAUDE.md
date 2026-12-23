@@ -13,7 +13,7 @@ change gets: workspace `CLAUDE.md` → *Review policy*. Branches, CI and oms-cor
 Stores (config, address, business hours, availability windows), the store's **own product catalog**
 (products, SKUs, images), collections, Excel product import, and **who may act for a merchant** (ADR 0008:
 `merchant_members`, `merchant_member_stores`, V12). Publishes `ProductCreated`, `ProductUpdated` and
-`MerchantMemberChanged`. Postgres DB `store`, schema `store` (owns `merchants`); files in S3. Port **8048**.
+`MerchantMemberChanged`. Postgres DB `store`, schema `store` (owns `merchants`); files in S3. Port **8048**; actuator on the management port **9048**.
 
 ### Members and access (ADR 0008)
 - **Spring Security** through oms-core 1.3.0 (`infrastructure/security/SecurityConfig`, `oms.security` in
@@ -21,8 +21,8 @@ Stores (config, address, business hours, availability windows), the store's **ow
   product search and product detail (`anonymous-paths`; the same ones oms-gateway opens, so change both together). Their
   use cases check no membership, and store detail never returns `ownerId` (`GetStoreService`). `/internal` OPEN;
   `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
-  denied (Swagger only with `oms.security.public-docs`, localdev). `@CurrentUser UserId` in controllers. No actuator yet,
-  so no denial metric: the oms-core WARN per denial is the signal (D-A5).
+  denied (Swagger only with `oms.security.public-docs`, localdev; actuator only on the management port). `@CurrentUser
+  UserId` in controllers.
 - **Seller endpoints** (stores, settings, catalog, collections, import, the merchant's details): every use case calls
   `SellerAccessGuard` **first**, with the merchant and store of the path and the `actor` of its command. Answers: request
   shape 400 → not an ACTIVE member 404 "Merchant not found" → store not held 404 "Store not found" → role 403 → the use
@@ -92,6 +92,29 @@ Stores (config, address, business hours, availability windows), the store's **ow
   `allOf`): ACTIVE OWNER `allStores: true`, no stores; ACTIVE MANAGER/STAFF its stores (≤ 100); REMOVED its last role,
   no stores. Never the author (`updated_by_user_id`) and no email or name (BR-USR-07).
 
+### Actuator, metrics and alerts
+- **Actuator** only on the management port (`management.server.port`, 9048), health and metrics only, not authenticated:
+  keep 9048 off the public network; oms-gateway never routes `/actuator`. `ManagementPortRequestMatcher` compares the
+  request's **socket** port with `local.management.port`, read per request; never a header, a literal 9048 or the
+  configured port. Exposing another endpoint needs both `application.yaml` and `SecurityConfig`.
+- Health includes the database: with it down, the answer (503) can take the pool's `connection-timeout`, 20 s. Give a
+  probe a longer timeout, and never restart the service on it.
+- **Metrics** (`/actuator/metrics`, besides Spring Boot's own; the only tag of ours is `reason`, never an id):
+
+  | Metric | Counts |
+  |---|---|
+  | `store.security.denied{reason}` | the security chains: MISSING_TOKEN, INVALID_TOKEN, FORBIDDEN (admin paths), KEYS_UNAVAILABLE |
+  | `store.access.denied{reason}` | the access checks (`StoreExceptionHandler`): NOT_FOUND (not a member, store not held, wrong member or invitation id), FORBIDDEN (role or action not allowed) |
+  | `store.member.busy` | 503 `MEMBER_BUSY`: a lock wait, deadlock or deadline of a member write, or a seller write's wait for the acting member's row; not the admin republish, which answers a busy member with 200 |
+  | `security.jwks.fetch.failures` | gauge: failed fetches of the signing keys in a row |
+
+- **Not counted:** an OWNER naming another merchant's store on a store, catalog, collection or import endpoint. The guard
+  lets an OWNER pass for any store id and the use case answers an ordinary 404, so these metrics do not detect that kind
+  of probing. Invite and member edit do count it.
+- **Alerts** to define with the alert backend (open question 70 in oms-workspace): `security.jwks.fetch.failures` > 0 for
+  2 min; any KEYS_UNAVAILABLE; a spike of INVALID_TOKEN; `store.access.denied` rising (a wrong setting, or someone trying
+  ids; see *Not counted*); `store.member.busy` rising (a member or invitation row stays locked, or the database is slow).
+
 ## Layout (`com.dotran.oms.store`)
 
 | Layer | Package | Contains |
@@ -110,7 +133,8 @@ Stores (config, address, business hours, availability windows), the store's **ow
 | | `infrastructure/mapper`, `cloud`, `excel`, `client`, `swagger` | Entity ↔ domain mappers; S3; Excel import reader (`ProductExcelReader`); stub clients for other services; OpenAPI groups |
 
 Areas used across packages: `merchant`, `member`, `invitation`, `store`, `storeconfig`, `storeproduct`, `collection`, `impex`,
-`orderquote`. `infrastructure/security`: `SecurityConfig`. Members are persisted with plain JDBC
+`orderquote`. `infrastructure/security`: `SecurityConfig`, `ManagementPortRequestMatcher`,
+`MicrometerSecurityDenialListener`; `infrastructure/metrics`: `AccessRefusalMetrics`. Members are persisted with plain JDBC
 (`MerchantMemberPersistenceAdapter`), not JPA.
 
 ## Logging (MDC)
@@ -148,7 +172,8 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   `SecurityConfig` and `jwt()`: which paths need a token, the admin role
   and client, the error bodies; `jwt()` bypasses the decoder, so issuer, audience and expiry are oms-core's tests),
   `SecurityConfigPropertiesTest` (the committed `oms.security`, since the integration job is not a required check),
-  `CoreProfileConfigTest`. Contract: `MerchantMemberChangedContractTest` validates the helper's payloads (through the
+  `CoreProfileConfigTest` (also the actuator's port and exposure). `SellerSecuritySliceTest` also proves that actuator is
+  closed on the main port. Contract: `MerchantMemberChangedContractTest` validates the helper's payloads (through the
   application `ObjectMapper` and `valueToTree`, as the outbox adapter) against `src/contractTest/resources` (byte-equal
   copies of the workspace schemas: re-copy when one changes) with networknt.
 - **Integration** (`./gradlew integrationTest`, Docker; CI job `Integration tests`): Testcontainers `postgres:16-alpine`
@@ -168,8 +193,9 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   decided access; the invitation code reaches no log line even with `org.springframework.web` at DEBUG). On
   `SellerApplicationIT` (full application, S3 mocked, every seller endpoint as a request that would succeed):
   `SellerAccessIT` (each endpoint by each role: the answer, no table changed, nothing published), `SellerWriteRaceIT`
-  (every write waits for the acting member's row; removal, edit and transfer in both orders; the lock timeout is put
+  (every write waits for the acting member's row, and each 503 is counted; removal, edit and transfer in both orders; the lock timeout is put
   back), `SellerWriteTimeoutIT` (the transaction deadlines).
+  `ManagementPortIT` (real servers on two random ports: what each port answers).
 
 ## Git workflow
 
@@ -184,7 +210,7 @@ change: merge it into oms-core `master` with its `version` bumped (published aut
 `gpr.user`/`gpr.key` (classic token, `read:packages`) in `~/.gradle/gradle.properties`. Never merge an `-rc` pin (`core-pin` check).
 Infra from the `development` repo (Postgres with `wal_level=logical`, Kafka, Kafka Connect, LocalStack).
 `./gradlew bootRun --args='--spring.profiles.active=localdev'` → Swagger at `http://localhost:8048/swagger-ui.html`
-(Keycloak from `development` on port 8180; localdev sets `OMS_SECURITY_ISSUER_URI` / `OMS_SECURITY_JWK_SET_URI` and
+(health at `http://localhost:9048/actuator/health`; Keycloak from `development` on port 8180; localdev sets `OMS_SECURITY_ISSUER_URI` / `OMS_SECURITY_JWK_SET_URI` and
 public API docs; elsewhere both are required).
 Profile `core` is always included (`spring.profiles.include` in `application.yaml`): the springdoc and AWS client settings
 (`aws.region`, `endpoint`, `access-key`, `secret-key`) come from oms-core's `application-core.yaml`, so the OpenAPI JSON is at
