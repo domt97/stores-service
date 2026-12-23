@@ -60,16 +60,6 @@ class MerchantRegistrationIT extends PostgresIT {
     }
 
     @Test
-    @DisplayName("without a token (optional mode): the merchant only, no member, no event")
-    void withoutRegistrant() {
-        service.create(CreateMerchantCmd.builder().code("pho").name("PhoMart").build());
-
-        assertThat(count("SELECT count(*) FROM merchants")).isEqualTo(1);
-        assertThat(count("SELECT count(*) FROM merchant_members")).isZero();
-        assertThat(wal.changes().stream().filter(WalSlot.Change::isOutbox)).isEmpty();
-    }
-
-    @Test
     @DisplayName("the outbox insert fails: neither the merchant nor the OWNER is committed")
     void atomic() {
         jdbc.execute("CREATE OR REPLACE FUNCTION fail_outbox() RETURNS trigger AS $$ BEGIN "

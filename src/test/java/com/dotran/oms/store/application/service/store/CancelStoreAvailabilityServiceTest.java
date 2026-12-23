@@ -1,5 +1,7 @@
 package com.dotran.oms.store.application.service.store;
 
+import com.dotran.oms.core.domain.id.UserId;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.exception.BusinessException;
@@ -35,6 +37,9 @@ import static org.mockito.Mockito.when;
 @DisplayName("CancelStoreAvailabilityService")
 class CancelStoreAvailabilityServiceTest {
 
+    private static final UserId ACTOR = UserId.of("kc-lan");
+
+    @Mock private SellerAccessGuard accessGuard;
     @Mock private MerchantRepository merchantRepository;
     @Mock private StoreRepository storeRepository;
     @Mock private StoreAvailabilityRepository storeAvailabilityRepository;
@@ -45,7 +50,8 @@ class CancelStoreAvailabilityServiceTest {
     private final MerchantId merchantId = MerchantId.newMerchantId();
     private final StoreId storeId = StoreId.newStoreId();
     private final StoreAvailabilityId availabilityId = StoreAvailabilityId.generateId();
-    private final CancelStoreAvailabilityCmd cmd = new CancelStoreAvailabilityCmd(merchantId, storeId, availabilityId);
+    private final CancelStoreAvailabilityCmd cmd = new CancelStoreAvailabilityCmd(merchantId, storeId, availabilityId,
+            ACTOR);
 
     private StoreAvailability window(boolean cancelled) {
         Instant now = Instant.now();

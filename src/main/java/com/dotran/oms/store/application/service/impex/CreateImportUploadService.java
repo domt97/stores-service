@@ -11,6 +11,7 @@ import com.dotran.oms.store.application.impex.upload.ImportUploadSigner;
 import com.dotran.oms.store.application.impex.upload.SignedUpload;
 import com.dotran.oms.store.application.repository.MerchantRepository;
 import com.dotran.oms.store.application.repository.StoreRepository;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.store.application.usecase.impex.CreateImportUploadUseCase;
 import com.dotran.oms.store.common.constants.Constants;
 import lombok.RequiredArgsConstructor;
@@ -19,7 +20,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.util.UUID;
 
 /**
- * Presigned upload of a product import file (BR-CAT-17). Order: size 1..maxBytes (400) → merchant (404) → store of the
+ * Presigned upload of a product import file (BR-CAT-17). Order: size 1..maxBytes (400) → the caller may edit the store (404/403) → merchant (404) → store of the
  * merchant (404) → server-chosen name {@code {uuid}.xlsx} → signed PUT into the store's import folder, valid
  * {@code uploadUrlTtl}. Nothing is written: no transaction. The URL is never logged.
  */
@@ -30,6 +31,7 @@ public class CreateImportUploadService implements CreateImportUploadUseCase {
 
     private static final String XLSX = ".xlsx";
 
+    private final SellerAccessGuard accessGuard;
     private final MerchantRepository merchantRepository;
     private final StoreRepository storeRepository;
     private final ImportUploadSigner importUploadSigner;
@@ -40,6 +42,7 @@ public class CreateImportUploadService implements CreateImportUploadUseCase {
         if (cmd.sizeBytes() < 1 || cmd.sizeBytes() > limits.getMaxBytes()) {
             throw new ValidationException(String.format(Constants.ERROR_MSG_IMPORT_UPLOAD_SIZE_INVALID, limits.getMaxBytes()));
         }
+        accessGuard.requireStoreEditor(cmd.merchantId(), cmd.storeId(), cmd.actor());
         if (!merchantRepository.existsById(cmd.merchantId())) {
             throw new NotFoundException(Constants.ERROR_MSG_MERCHANT_NOT_FOUND);
         }

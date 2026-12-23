@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The committed security settings (application.yaml), checked in {@code ./gradlew test} because the integration job is
- * not a required check: a typo here could open the admin paths. Until stores PR B: /v1 OPTIONAL, /internal OPEN.
+ * not a required check: a typo here could open the admin paths. /v1 ENFORCE, /internal OPEN until the services authenticate to each other.
  */
 @DisplayName("oms.security in application.yaml")
 class SecurityConfigPropertiesTest {
@@ -32,7 +32,11 @@ class SecurityConfigPropertiesTest {
         OmsSecurityProperties p = bind("OMS_SECURITY_ISSUER_URI=http://idp/realms/oms",
                 "OMS_SECURITY_JWK_SET_URI=http://idp/realms/oms/certs");
 
-        assertThat(p.getV1Mode()).isEqualTo(OmsSecurityProperties.V1Mode.OPTIONAL);
+        assertThat(p.getV1Mode()).isEqualTo(OmsSecurityProperties.V1Mode.ENFORCE);
+        // exactly what oms-gateway opens without a session: their use cases check no membership
+        assertThat(p.getAnonymousPaths()).containsExactlyInAnyOrder(
+                "GET /v1/store/merchants/*/stores/*", "GET /v1/store/merchants/*/stores/*/products/search",
+                "GET /v1/store/merchants/*/stores/*/products/*");
         assertThat(p.getInternalMode()).isEqualTo(OmsSecurityProperties.InternalMode.OPEN);
         assertThat(p.getAuthenticatedPaths()).containsExactlyInAnyOrder(
                 "/v1/store/me/**", "GET /v1/store/merchants/*/stores", "/v1/store/merchants/*/invitations/**",

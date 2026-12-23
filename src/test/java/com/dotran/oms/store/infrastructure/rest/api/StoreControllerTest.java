@@ -1,5 +1,7 @@
 package com.dotran.oms.store.infrastructure.rest.api;
 
+import com.dotran.oms.store.application.command.store.CloseStoreCmd;
+import com.dotran.oms.core.domain.id.UserId;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.store.common.id.StoreAvailabilityId;
 import com.dotran.oms.store.application.command.store.CancelStoreAvailabilityCmd;
@@ -30,6 +32,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -37,6 +40,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 @DisplayName("StoreController")
 class StoreControllerTest {
+
+    private static final UserId ACTOR = UserId.of("kc-lan");
 
     @Mock private StoreRestMapper storeRestMapper;
     @Mock private CreateStoreUseCase createStoreUseCase;
@@ -62,9 +67,10 @@ class StoreControllerTest {
         when(createStoreUseCase.create(cmd)).thenReturn(dto);
         when(storeRestMapper.toStoreDetailResponse(dto)).thenReturn(response);
 
-        StoreDetailResponse result = controller.createStore(merchantId, request);
+        StoreDetailResponse result = controller.createStore(ACTOR, merchantId, request);
 
         assertThat(result).isEqualTo(response);
+        verify(cmd).setActor(ACTOR);
         verify(cmd).setMerchantId(MerchantId.of(merchantId)); // merchant comes from the path, not the body
     }
 
@@ -92,13 +98,14 @@ class StoreControllerTest {
         StoreDetailDto dto = mock(StoreDetailDto.class);
         StoreDetailResponse response = mock(StoreDetailResponse.class);
 
-        when(storeRestMapper.fromRequestToCloseStoreCmd(merchantId, storeId)).thenReturn(mock(com.dotran.oms.store.application.command.store.CloseStoreCmd.class));
+        when(storeRestMapper.fromRequestToCloseStoreCmd(merchantId, storeId)).thenReturn(new CloseStoreCmd());
         when(closeStoreUseCase.close(any())).thenReturn(dto);
         when(storeRestMapper.toStoreDetailResponse(dto)).thenReturn(response);
 
-        StoreDetailResponse result = controller.closeStore(merchantId, storeId);
+        StoreDetailResponse result = controller.closeStore(ACTOR, merchantId, storeId);
 
         assertThat(result).isEqualTo(response);
+        verify(closeStoreUseCase).close(argThat(cmd -> ACTOR.equals(cmd.getActor())));
     }
 
     @Test
@@ -112,9 +119,10 @@ class StoreControllerTest {
         when(reopenStoreUseCase.reopen(any())).thenReturn(dto);
         when(storeRestMapper.toStoreDetailResponse(dto)).thenReturn(response);
 
-        StoreDetailResponse result = controller.reopenStore(merchantId, storeId);
+        StoreDetailResponse result = controller.reopenStore(ACTOR, merchantId, storeId);
 
         assertThat(result).isEqualTo(response);
+        verify(reopenStoreUseCase).reopen(argThat(cmd -> ACTOR.equals(cmd.getActor())));
     }
 
     @Test
@@ -131,12 +139,13 @@ class StoreControllerTest {
         when(addStoreAvailabilityUseCase.add(cmd)).thenReturn(dto);
         when(storeRestMapper.toStoreAvailabilityResponse(dto)).thenReturn(response);
 
-        StoreAvailabilityResponse result = controller.addStoreAvailability(merchantId, storeId, request);
+        StoreAvailabilityResponse result = controller.addStoreAvailability(ACTOR, merchantId, storeId, request);
 
         assertThat(result).isEqualTo(response);
         // the service checks the store against this merchant: the cmd must carry the path ids
         assertThat(cmd.getMerchantId()).isEqualTo(MerchantId.of(merchantId));
         assertThat(cmd.getStoreId()).isEqualTo(StoreId.of(storeId));
+        assertThat(cmd.getActor()).isEqualTo(ACTOR);
     }
 
     @Test
@@ -146,9 +155,9 @@ class StoreControllerTest {
         UUID storeId = UUID.randomUUID();
         UUID availabilityId = UUID.randomUUID();
 
-        controller.cancelStoreAvailability(merchantId, storeId, availabilityId);
+        controller.cancelStoreAvailability(ACTOR, merchantId, storeId, availabilityId);
 
         verify(cancelStoreAvailabilityUseCase).cancel(new CancelStoreAvailabilityCmd(
-                MerchantId.of(merchantId), StoreId.of(storeId), StoreAvailabilityId.of(availabilityId)));
+                MerchantId.of(merchantId), StoreId.of(storeId), StoreAvailabilityId.of(availabilityId), ACTOR));
     }
 }

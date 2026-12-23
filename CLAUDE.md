@@ -15,16 +15,32 @@ Stores (config, address, business hours, availability windows), the store's **ow
 `merchant_members`, `merchant_member_stores`, V12). Publishes `ProductCreated`, `ProductUpdated` and
 `MerchantMemberChanged`. Postgres DB `store`, schema `store` (owns `merchants`); files in S3. Port **8048**.
 
-### Members and access (ADR 0008; stores PR A in slices: A1 OWNER and admin, A2a invitations, A2b accept, A3 member edit)
+### Members and access (ADR 0008)
 - **Spring Security** through oms-core 1.3.0 (`infrastructure/security/SecurityConfig`, `oms.security` in
-  `application.yaml`): `/v1` **OPTIONAL** until stores PR B (no token passes as anonymous, a sent token must be valid),
-  `/internal` OPEN; `/v1/store/me/**`, `GET /v1/store/merchants/*/stores` (exact), `/v1/store/merchants/*/invitations/**`,
-  `/v1/store/merchants/*/members/**`, `/v1/store/invitations/**` and `/v1/store/admin/**` need a token in every mode; `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
+  `application.yaml`): `/v1` **ENFORCE** (401 without a token) except three anonymous storefront reads: `GET` store detail,
+  product search and product detail (`anonymous-paths`; the same ones oms-gateway opens, so change both together). Their
+  use cases check no membership, and store detail never returns `ownerId` (`GetStoreService`). `/internal` OPEN;
+  `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
   denied (Swagger only with `oms.security.public-docs`, localdev). `@CurrentUser UserId` in controllers. No actuator yet,
   so no denial metric: the oms-core WARN per denial is the signal (D-A5).
-- **Registration** with a token makes the user the OWNER (v0) and publishes its snapshot, in the registration's
-  transaction; without a token (optional mode) the merchant has **no OWNER** until the admin assigns one. So in A1 it is
-  "at most one" ACTIVE OWNER per merchant (`uk_merchant_members_one_owner`, partial unique index), not "exactly one".
+- **Seller endpoints** (stores, settings, catalog, collections, import, the merchant's details): every use case calls
+  `SellerAccessGuard` **first**, with the merchant and store of the path and the `actor` of its command. Answers: request
+  shape 400 → not an ACTIVE member 404 "Merchant not found" → store not held 404 "Store not found" → role 403 → the use
+  case's own checks (that the store is the merchant's stays one of them: the guard lets an OWNER pass for any store id).
+
+  | Guard method | Who | Used by |
+  |---|---|---|
+  | `requireMember` | any member | merchant details |
+  | `requireStoreRead` | any member holding the store | collection reads |
+  | `lockStoreEditor` | OWNER, or a MANAGER holding the store | every store, catalog and collection write |
+  | `lockOwner` | OWNER | create store |
+  | `requireStoreEditor` | as `lockStoreEditor`, no lock | import upload; import before its transaction |
+
+  The `lock…` methods take the acting member's row `FOR SHARE` and decide on it as locked, so a removal, edit or transfer
+  of that member is entirely before the write (refused) or after it.
+- **Registration** requires a signed-in user, who becomes the OWNER (v0); its snapshot is published in the registration's
+  transaction. At most one ACTIVE OWNER per merchant is a constraint (`uk_merchant_members_one_owner`, partial unique
+  index); a merchant registered before sign-in was required has none until the admin assigns one.
 - **Admin** (`AdminMemberController`): `POST /v1/store/admin/merchants/{m}/owner {userId}` assigns or transfers the
   OWNER (old OWNER REMOVED **first**, then the target promoted or inserted; the target already OWNER → 200, nothing
   written); `POST /v1/store/admin/merchant-members/republish {merchantId?, after?}` re-sends snapshots (version + 1, at
@@ -69,7 +85,7 @@ Stores (config, address, business hours, availability windows), the store's **ow
   `INVITATION_USED` (an accepted invitation: revoke, or accept again), 409 `INVITATION_INVALID` (U12 at accept), 409
   `ALREADY_MEMBER` (accept by an active member), 409 `MEMBER_CHANGED` (an edit carried a version the member no longer
   has: reload), 503 `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait
-  ran out). An invalid user id or request shape is a 400 that never echoes it. The member 404s ("Merchant / Store /
+  ran out, or a seller write waited 2 s for the acting member's row; nothing written). An invalid user id or request shape is a 400 that never echoes it. The member 404s ("Merchant / Store /
   Invitation / Member not found", `MemberAccessNotFoundException`) and the invitation 409s log at INFO without a stack trace.
 - **Event** `MerchantMemberChanged` (`OutboxEventHelper.createMerchantMemberChangedOutboxEvent`, key = memberId): the
   full snapshot after every member write, in the same transaction, `version` = the committed one. Shape (contract
@@ -115,20 +131,20 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
 ## Adding a use case — checklist
 
 1. **Domain**: put the rule in the aggregate method (e.g. `Store.close()` throws `StoreAlreadyClosedException`). No Spring, no setters from outside; aggregates reference others by typed ID.
-2. **Port**: `application/usecase/<area>/XxxUseCase` + `application/command/<area>/XxxCmd` (carry `MerchantId`).
-3. **Service**: `application/service/<area>/XxxService` annotated `@UseCase`, `@Transactional` on the method; load via repository port, call domain, save.
+2. **Port**: `application/usecase/<area>/XxxUseCase` + `application/command/<area>/XxxCmd` (carry `MerchantId` and, for a seller endpoint, `UserId actor`).
+3. **Service**: `application/service/<area>/XxxService` annotated `@UseCase`, `@Transactional` on the method; **a seller use case calls `SellerAccessGuard` as its first statement** (a write: a `lock…` method and `@Transactional(timeout = 10)`), then load via repository port, call domain, save.
 4. **Event?** If other contexts must know: build with `OutboxEventHelper`, save with `OutboxEventRepository` **in the same transaction**. Never use a Kafka client. Topic = `eventType` (PascalCase, unique across OMS). Add the JSON Schema + row to `oms-workspace/architecture/`.
-5. **REST**: controller under `/v1/store/merchants/{merchantId}/stores/...`, request DTO with Jakarta validation, map Request → Cmd and Dto → Response in `infrastructure/rest/mapper`.
+5. **REST**: controller under `/v1/store/merchants/{merchantId}/stores/...`, request DTO with Jakarta validation, `@CurrentUser UserId actor` as the first parameter and set on the command, map Request → Cmd and Dto → Response in `infrastructure/rest/mapper`.
 6. **Errors**: domain exception → handler in `StoreExceptionHandler` (extends `oms-core` `GlobalExceptionHandler`); messages in `common/constants/Constants`.
 7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V14`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `store.debezium_heartbeat`
    belongs to the connector setup (`development` repo `sql/store-outbox-cdc.sql`), has no `merchant_id` and is not managed by
    Flyway today — do not add a migration for it while that script creates it (open question 55 in oms-workspace).
-8. **Tests** (mirror the package): domain model test, service test, controller test, adapter test.
+8. **Tests** (mirror the package): domain model test, service test, controller test, adapter test. A seller endpoint also goes into `SellerUseCaseAccessTest`, `SellerSecuritySliceTest`, the table of `EndpointAccessMatrixIT` and the lists of `SellerApplicationIT` (the last two fail when a handler is missing).
 
 ## Tests
 
 - **Unit** (`./gradlew test`): JUnit 5 + Mockito, no DB. Most classes need no Spring context. Exceptions:
-  `MemberSecuritySliceTest`, `InvitationSecuritySliceTest`, `MemberManagementSliceTest` (`@WebMvcTest` with
+  `MemberSecuritySliceTest`, `InvitationSecuritySliceTest`, `MemberManagementSliceTest`, `SellerSecuritySliceTest` (`@WebMvcTest` with
   `SecurityConfig` and `jwt()`: which paths need a token, the admin role
   and client, the error bodies; `jwt()` bypasses the decoder, so issuer, audience and expiry are oms-core's tests),
   `SecurityConfigPropertiesTest` (the committed `oms.security`, since the integration job is not a required check),
@@ -149,7 +165,11 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   row still locks and republishes, a failing outbox leaves nothing), `MemberEditRaceIT` (each test holds one side, a raw
   writer or a real service in a held transaction, and sees the other wait: M5 both orders, a transfer, the U12 edit vs
   accept, two edits, republish, a rejoin, busy), `EndpointAccessMatrixIT` (full application: every handler has a
-  decided access; the invitation code reaches no log line even with `org.springframework.web` at DEBUG).
+  decided access; the invitation code reaches no log line even with `org.springframework.web` at DEBUG). On
+  `SellerApplicationIT` (full application, S3 mocked, every seller endpoint as a request that would succeed):
+  `SellerAccessIT` (each endpoint by each role: the answer, no table changed, nothing published), `SellerWriteRaceIT`
+  (every write waits for the acting member's row; removal, edit and transfer in both orders; the lock timeout is put
+  back), `SellerWriteTimeoutIT` (the transaction deadlines).
 
 ## Git workflow
 
@@ -182,8 +202,8 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
 - **Product version** (`store_products.version`): only `StoreProductPersistenceAdapter.bumpVersion` (guarded native UPDATE) writes it; the JPA column is `insertable/updatable = false`. No other path may update existing product, SKU or image rows (create/import insert, collections touch `product_collections` only) — otherwise the version stops protecting updates.
 - **Update order** (`UpdateStoreProductService`): `replace()` on the domain object → version check → bump (row lock) → SKU code check (JPQL, before any entity is changed) → `applyChanges` (in place on the managed entity, then flush) → outbox. Never `setSkus`/`setImages` on a managed entity (orphan removal breaks); the event version is `cmd.version + 1`.
 - **Removed SKUs** stay in `product_skus` (`removed_at`) and keep their code reserved in the store (`uk_product_skus_store_sku`). `StoreProduct.getSkus()` (and every read built on it) leaves them out; only `StoreProduct.replace()` uses `getAllSkusIncludingRemoved()`. Each PUT loads all rows, removed ones included.
-- **Excel import writes in one transaction**: `StoreProductImportHandler.process` saves the products and their `ProductCreated` outbox rows inside `TransactionTemplate.execute`, so they commit or roll back together; validation and transform run before it. The oms-core template calls `process` on `this`, so `@Transactional` on it would be ignored — keep the `TransactionTemplate`, and never move the outbox write back to `postImport`. Never make `ImportProductService` transactional: its catch-all (→ 200 FAILED) would then commit products without their events. The S3 read stays outside the transaction. **File location (BR-CAT-16)**: the client sends only `fileName`; the bucket comes from `aws.s3.store-product-bucket` (`S3Properties`; no default outside `localdev`, so startup fails if `AWS_S3_STORE_PRODUCT_BUCKET` is unset or blank; localdev `localdev-store-products` = Terraform) and the key is `{merchantId}/{storeId}/imports/{fileName}` (`S3Properties.importKey`, merchant and store from the path). `ImportFileName` is the rule (1–255 UTF-8 bytes, no `/` `\`, no Unicode Cc/Cf/Zl/Zp, no lone surrogate, not `.`/`..` → 400) and runs first in `ImportProductService`; never take a bucket or a folder from the request again. A missing object (`NoSuchKey`) → 404; the role needs `s3:ListBucket` on the prefix, or S3 answers 403 and the import ends in 500. Status table: `ImportProductService` / `ProductExcelReader` Javadoc (400 file name, 404 merchant/store/file, 409 store already importing, 503 server busy, 400 file shape and limits, 422 not Excel, 200 FAILED rule broken with nothing written, generic message for internal errors).
-- **Import upload (BR-CAT-17)**: `POST …/products/import-uploads` (`CreateImportUploadService`) checks the size (1..`max-bytes`, 400), merchant and store (404), picks `{uuid}.xlsx` and returns a presigned PUT from `S3ImportUploadSigner` (bucket and key from `S3Properties.importKey`, the same location the reader reads; signed content length, xlsx content type and tag `purpose=import-upload`, which the `development` lifecycle rule deletes after 7 days; valid `app.import.upload-url-ttl`, 15 min, at most 1 h). `sizeBytes` is the exact size (a `BigDecimal` with 18 digits at most, so 1.5 is a 400, not a 1-byte URL). The URL is a bearer link: never log it, never put it in a `toString` or an exception message; the response is `Cache-Control: no-store`. `S3PresignerConfig` copies the branches of oms-core `S3Config` (kept here because only this service presigns, system rule 6): change both together, move it to oms-core when a second context presigns. The signing role needs `s3:PutObject` and `s3:PutObjectTagging` on `*/*/imports/*`.
+- **Excel import writes in one transaction**: `StoreProductImportHandler.process` saves the products and their `ProductCreated` outbox rows inside `TransactionTemplate.execute`, so they commit or roll back together; validation and transform run before it. The oms-core template calls `process` on `this`, so `@Transactional` on it would be ignored — keep the `TransactionTemplate`, and never move the outbox write back to `postImport`. Its first statement is `accessGuard.lockStoreEditor`; its deadline is `app.import.write-timeout` (30 s), because it holds the importer's member row that long. `ImportProductService` rethrows `ForbiddenException`, `MemberAccessNotFoundException` and `MemberBusyException`: a refused caller gets 403, 404 or 503, never 200 FAILED. Never make `ImportProductService` transactional: its catch-all (→ 200 FAILED) would then commit products without their events. The S3 read stays outside the transaction. **File location (BR-CAT-16)**: the client sends only `fileName`; the bucket comes from `aws.s3.store-product-bucket` (`S3Properties`; no default outside `localdev`, so startup fails if `AWS_S3_STORE_PRODUCT_BUCKET` is unset or blank; localdev `localdev-store-products` = Terraform) and the key is `{merchantId}/{storeId}/imports/{fileName}` (`S3Properties.importKey`, merchant and store from the path). `ImportFileName` is the rule (1–255 UTF-8 bytes, no `/` `\`, no Unicode Cc/Cf/Zl/Zp, no lone surrogate, not `.`/`..` → 400) and runs first in `ImportProductService`; never take a bucket or a folder from the request again. A missing object (`NoSuchKey`) → 404; the role needs `s3:ListBucket` on the prefix, or S3 answers 403 and the import ends in 500. Status table: `ImportProductService` / `ProductExcelReader` Javadoc (400 file name, 401, 403 and 404 access, checked again after the slot wait and in the write transaction, 404 merchant/store/file, 409 store already importing, 503 server busy or `MEMBER_BUSY`, 400 file shape and limits, 422 not Excel, 200 FAILED rule broken with nothing written, generic message for internal errors).
+- **Import upload (BR-CAT-17)**: `POST …/products/import-uploads` (`CreateImportUploadService`) checks the size (1..`max-bytes`, 400), the caller (404, 403), merchant and store (404), picks `{uuid}.xlsx` and returns a presigned PUT from `S3ImportUploadSigner` (bucket and key from `S3Properties.importKey`, the same location the reader reads; signed content length, xlsx content type and tag `purpose=import-upload`, which the `development` lifecycle rule deletes after 7 days; valid `app.import.upload-url-ttl`, 15 min, at most 1 h). `sizeBytes` is the exact size (a `BigDecimal` with 18 digits at most, so 1.5 is a 400, not a 1-byte URL). The URL is a bearer link: never log it, never put it in a `toString` or an exception message; the response is `Cache-Control: no-store`. `S3PresignerConfig` copies the branches of oms-core `S3Config` (kept here because only this service presigns, system rule 6): change both together, move it to oms-core when a second context presigns. The signing role needs `s3:PutObject` and `s3:PutObjectTagging` on `*/*/imports/*`.
 - **Excel import limits (BR-CAT-13)** live in `ProductImportLimits` (`app.import.*`). `ProductExcelReader` streams the file: S3 object copied to a temp file (≤ 5 MB, download aborted beyond), opened lazily (`OPCPackage.open(File, READ)`), only the three import sheets read with SAX, row caps per sheet and a text/styles budget. Never go back to `XSSFWorkbook`/`WorkbookFactory` (they load every cell into heap). `java.io.tmpdir` must be writable. The zip's central directory is checked first (POI would otherwise read every entry into memory). Concurrency: one import per store (409); server slots = heap / `heap-per-import-bytes` − 1, at most `max-permits` (4, the database pool is 10), waiting up to `slot-wait-seconds` with at most `max-waiting` waiters (503 otherwise); the reader sets POI's `ZipSecureFile` max entry size and min inflate ratio JVM-wide. Measured at -Xmx512m: 3 imports at the budgets ≤ 367 MB heap.
 - **Collection membership (add/remove-products) is idempotent (BR-CAT-15)** and written with single native statements in `SpringDataStoreCollectionRepository`: `INSERT … SELECT … ORDER BY p.id ON CONFLICT DO NOTHING` and a `DELETE` that locks rows `ORDER BY product_id FOR UPDATE`. Always send every requested id (never filter against the loaded collection: it may be stale), never an empty list (native `IN ()`), keep the SQL ordering (overlapping requests would deadlock), and re-read after (`clearAutomatically`). A lock failure becomes 409 (`CollectionChangedConcurrentlyException`).
 - **Order quote (internal, ADR 0007)**: `POST /internal/v1/store/merchants/{merchantId}/stores/{storeId}/order-quote`
@@ -203,6 +223,10 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   transfer or an edit of that member, not with the same member's other invites or edits). An invitation row is locked `FOR UPDATE` before any member row. Never lock the merchant row `FOR UPDATE`: it blocks the `FOR KEY SHARE` every
   member insert takes through its foreign key, and a transfer and an accept would deadlock. Decide on the rows **as
   locked** (`lock(id, merchant)` returns them), never on an earlier read. Member writes set `lock_timeout` 2 s.
+- **Seller writes** lock only the acting member's row, before any store, product or collection row, and never a second
+  member row. `lockSharedWithin` sets the 2 s `lock_timeout` for that statement and **puts the previous value back**, so
+  the use case's own lock waits stay as they were. `timeout = 10` bounds how long a write can keep an OWNER from editing
+  that member; a write that hits it is a 500, not `MEMBER_BUSY` and not 409.
 - **The invitation code is a bearer secret**: only its SHA-256 (of the 43-character string) is stored; it travels only in
   a POST body or the 201; never in a path, query, log line or exception; the request, command and result objects redact
   `toString` (Spring MVC logs them at DEBUG). Its shape is checked by `InvitationCode.parse` only, never Bean Validation
@@ -213,7 +237,7 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   so a writer that locks member rows and then an invitation could deadlock with them. A future "remove a member and
   revoke its invitations" must lock the invitations first.
 - **Busy is classified by SQL state** (`MemberDbFailures`: 55P03, 40P01, 57014, `TransactionTimedOutException`), only
-  in the member services: Spring reports a Postgres lock timeout as `UncategorizedSQLException`, not
+  in the member services and, in `SellerAccessGuard`, around the lock of the acting member's row: Spring reports a Postgres lock timeout as `UncategorizedSQLException`, not
   `CannotAcquireLockException`. Other endpoints keep their own handling.
 - **Member user ids** go through `MemberUserIds` (oms-core `UserId.isValid` plus no unpaired surrogate): order-service
   dead-letters a snapshot with an unpaired surrogate, which oms-core's check (and so a token's `sub`) lets through.

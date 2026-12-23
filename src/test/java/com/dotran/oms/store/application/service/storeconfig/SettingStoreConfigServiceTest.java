@@ -1,5 +1,7 @@
 package com.dotran.oms.store.application.service.storeconfig;
 
+import com.dotran.oms.core.domain.id.UserId;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.store.application.command.storeconfig.UpdateStoreConfigCmd;
@@ -33,6 +35,9 @@ import static org.mockito.Mockito.when;
 @DisplayName("SettingStoreConfigService")
 class SettingStoreConfigServiceTest {
 
+    private static final UserId ACTOR = UserId.of("kc-lan");
+
+    @Mock private SellerAccessGuard accessGuard;
     @Mock private StoreRepository storeRepository;
     @Mock private StoreDataMapper storeDataMapper;
 
@@ -78,7 +83,7 @@ class SettingStoreConfigServiceTest {
 
         when(storeRepository.findByMerchantIdAndStoreId(any(), any())).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> settingStoreConfigService.setupStoreConfig(merchantId, storeId, cmd))
+        assertThatThrownBy(() -> settingStoreConfigService.setupStoreConfig(merchantId, storeId, cmd, ACTOR))
                 .isInstanceOf(StoreNotFoundException.class);
     }
 
@@ -110,7 +115,7 @@ class SettingStoreConfigServiceTest {
         when(storeRepository.update(any(Store.class))).thenReturn(store);
         when(storeDataMapper.toStoreDetailDto(store)).thenReturn(expectedDto);
 
-        StoreDetailDto result = settingStoreConfigService.setupStoreConfig(merchantId, storeId, cmd);
+        StoreDetailDto result = settingStoreConfigService.setupStoreConfig(merchantId, storeId, cmd, ACTOR);
 
         assertThat(result).isEqualTo(expectedDto);
         verify(storeRepository).update(store);

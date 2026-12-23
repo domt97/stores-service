@@ -35,6 +35,12 @@ public class ProductImportLimits {
     @DurationMax(hours = 1)
     private Duration uploadUrlTtl = Duration.ofMinutes(15);
 
+    /** Timeout of the transaction that writes one import (measured: up to ~15 s at the limits). Whole seconds. */
+    @NotNull
+    @DurationMin(seconds = 1)
+    @DurationMax(minutes = 5)
+    private Duration writeTimeout = Duration.ofSeconds(30);
+
     /** Counted (non-blank) rows per sheet, header excluded. */
     @Positive
     private int maxProducts = 1_000;

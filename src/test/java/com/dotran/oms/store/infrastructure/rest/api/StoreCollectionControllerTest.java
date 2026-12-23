@@ -1,5 +1,6 @@
 package com.dotran.oms.store.infrastructure.rest.api;
 
+import com.dotran.oms.core.domain.id.UserId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.page.DomainPageRequest;
@@ -35,13 +36,17 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("StoreCollectionController")
 class StoreCollectionControllerTest {
+
+    private static final UserId ACTOR = UserId.of("kc-lan");
 
     @Mock private CreateStoreCollectionUseCase createStoreCollectionUseCase;
     @Mock private GetStoreCollectionUseCase getStoreCollectionUseCase;
@@ -69,9 +74,10 @@ class StoreCollectionControllerTest {
         when(createStoreCollectionUseCase.create(cmd)).thenReturn(dto);
         when(restMapper.fromDtoToResponse(dto)).thenReturn(response);
 
-        StoreCollectionResponse result = controller.create(merchantId, storeId, request);
+        StoreCollectionResponse result = controller.create(ACTOR, merchantId, storeId, request);
 
         assertThat(result).isEqualTo(response);
+        assertThat(cmd.getActor()).isEqualTo(ACTOR);
     }
 
     @Test
@@ -85,9 +91,10 @@ class StoreCollectionControllerTest {
         when(getListStoreCollectionUseCase.getListCollectionByStoreId(any())).thenReturn(List.of(dto));
         when(restMapper.fromDtoToResponse(dto)).thenReturn(response);
 
-        List<StoreCollectionResponse> result = controller.getAll(merchantId, storeId);
+        List<StoreCollectionResponse> result = controller.getAll(ACTOR, merchantId, storeId);
 
         assertThat(result).containsExactly(response);
+        verify(getListStoreCollectionUseCase).getListCollectionByStoreId(argThat(cmd -> ACTOR.equals(cmd.getActor())));
     }
 
     @Test
@@ -98,7 +105,7 @@ class StoreCollectionControllerTest {
 
         when(getListStoreCollectionUseCase.getListCollectionByStoreId(any())).thenReturn(List.of());
 
-        List<StoreCollectionResponse> result = controller.getAll(merchantId, storeId);
+        List<StoreCollectionResponse> result = controller.getAll(ACTOR, merchantId, storeId);
 
         assertThat(result).isEmpty();
     }
@@ -115,9 +122,10 @@ class StoreCollectionControllerTest {
         when(getStoreCollectionUseCase.getCollectionById(any())).thenReturn(dto);
         when(restMapper.fromDtoToResponse(dto)).thenReturn(response);
 
-        StoreCollectionResponse result = controller.getDetails(merchantId, storeId, collectionId);
+        StoreCollectionResponse result = controller.getDetails(ACTOR, merchantId, storeId, collectionId);
 
         assertThat(result).isEqualTo(response);
+        verify(getStoreCollectionUseCase).getCollectionById(argThat(cmd -> ACTOR.equals(cmd.getActor())));
     }
 
     @Test
@@ -132,9 +140,10 @@ class StoreCollectionControllerTest {
         when(addProductCollectionUseCase.addProductsToCollection(any())).thenReturn(dto);
         when(restMapper.fromDtoToResponse(dto)).thenReturn(response);
 
-        StoreCollectionResponse result = controller.addProducts(merchantId, storeId, collectionId, List.of(UUID.randomUUID()));
+        StoreCollectionResponse result = controller.addProducts(ACTOR, merchantId, storeId, collectionId, List.of(UUID.randomUUID()));
 
         assertThat(result).isEqualTo(response);
+        verify(addProductCollectionUseCase).addProductsToCollection(argThat(cmd -> ACTOR.equals(cmd.getActor())));
     }
 
     @Test
@@ -149,9 +158,10 @@ class StoreCollectionControllerTest {
         when(removeProductCollectionUseCase.removeProducts(any())).thenReturn(dto);
         when(restMapper.fromDtoToResponse(dto)).thenReturn(response);
 
-        StoreCollectionResponse result = controller.removeProducts(merchantId, storeId, collectionId, List.of(UUID.randomUUID()));
+        StoreCollectionResponse result = controller.removeProducts(ACTOR, merchantId, storeId, collectionId, List.of(UUID.randomUUID()));
 
         assertThat(result).isEqualTo(response);
+        verify(removeProductCollectionUseCase).removeProducts(argThat(cmd -> ACTOR.equals(cmd.getActor())));
     }
 
     @Test
@@ -170,10 +180,11 @@ class StoreCollectionControllerTest {
         when(getCollectionProductsUseCase.getProducts(cmdCaptor.capture(), pageCaptor.capture())).thenReturn(page);
         when(storeProductRestMapper.toStoreProductPreviewResponse(dto)).thenReturn(response);
 
-        PagedResult<StoreProductPreviewResponse> result = controller.getProducts(merchantId, storeId, collectionId, 0, 20);
+        PagedResult<StoreProductPreviewResponse> result = controller.getProducts(ACTOR, merchantId, storeId, collectionId, 0, 20);
 
         assertThat(result.getContent()).containsExactly(response);
         assertThat(cmdCaptor.getValue().getMerchantId()).isEqualTo(MerchantId.of(merchantId));
+        assertThat(cmdCaptor.getValue().getActor()).isEqualTo(ACTOR);
         assertThat(cmdCaptor.getValue().getStoreId()).isEqualTo(StoreId.of(storeId));
         assertThat(cmdCaptor.getValue().getStoreCollectionId()).isEqualTo(StoreCollectionId.of(collectionId));
         assertThat(pageCaptor.getValue().getPageNumber()).isZero();
@@ -188,11 +199,11 @@ class StoreCollectionControllerTest {
         UUID storeId = UUID.randomUUID();
         UUID collectionId = UUID.randomUUID();
 
-        assertThatThrownBy(() -> controller.getProducts(merchantId, storeId, collectionId, 0, 0))
+        assertThatThrownBy(() -> controller.getProducts(ACTOR, merchantId, storeId, collectionId, 0, 0))
                 .isInstanceOf(ValidationException.class);
-        assertThatThrownBy(() -> controller.getProducts(merchantId, storeId, collectionId, 0, StoreCollectionController.MAX_PAGE_SIZE + 1))
+        assertThatThrownBy(() -> controller.getProducts(ACTOR, merchantId, storeId, collectionId, 0, StoreCollectionController.MAX_PAGE_SIZE + 1))
                 .isInstanceOf(ValidationException.class);
-        assertThatThrownBy(() -> controller.getProducts(merchantId, storeId, collectionId, -1, 20))
+        assertThatThrownBy(() -> controller.getProducts(ACTOR, merchantId, storeId, collectionId, -1, 20))
                 .isInstanceOf(ValidationException.class);
         verifyNoInteractions(getCollectionProductsUseCase);
     }

@@ -2,6 +2,7 @@ package com.dotran.oms.store.application.command.store;
 
 import com.dotran.oms.core.domain.id.CustomerId;
 import com.dotran.oms.core.domain.id.MerchantId;
+import com.dotran.oms.core.domain.id.UserId;
 import com.dotran.oms.store.application.command.common.AddressCmd;
 import com.dotran.oms.store.application.command.storeconfig.BusinessHourCmd;
 import com.dotran.oms.store.application.command.storeconfig.StoreConfigCmd;
@@ -31,4 +32,7 @@ public class CreateStoreCmd {
     private StoreConfigCmd config;
 
     private List<BusinessHourCmd> businessHours;
+
+    /** The signed-in user; set by the controller, checked by SellerAccessGuard. */
+    private UserId actor;
 }

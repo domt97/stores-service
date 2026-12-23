@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.collection;
 
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.exception.NotFoundException;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.when;
 @DisplayName("GetStoreCollectionService")
 class GetStoreCollectionServiceTest {
 
+    @Mock private SellerAccessGuard accessGuard;
     @Mock private StoreCollectionRepository repository;
     @Mock private StoreRepository storeRepository;
     @Mock private StoreCollectionMapper mapper;

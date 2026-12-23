@@ -1,5 +1,6 @@
 package com.dotran.oms.store.infrastructure.rest.api;
 
+import com.dotran.oms.core.domain.id.UserId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.store.application.command.merchant.CreateMerchantCmd;
 import com.dotran.oms.store.application.dto.MerchantDto;
@@ -25,6 +26,8 @@ import static org.mockito.Mockito.when;
 @DisplayName("MerchantController")
 class MerchantControllerTest {
 
+    private static final UserId ACTOR = UserId.of("kc-lan");
+
     @Mock private CreateMerchantUseCase createMerchantUseCase;
     @Mock private GetMerchantUseCase getMerchantUseCase;
     @Mock private MerchantRestMapper merchantRestMapper;
@@ -43,8 +46,8 @@ class MerchantControllerTest {
         when(createMerchantUseCase.create(cmd)).thenReturn(dto);
         when(merchantRestMapper.toMerchantResponse(dto)).thenReturn(response);
 
-        assertThat(controller.registerMerchant(null, request)).isEqualTo(response);
-        org.mockito.Mockito.verify(cmd).setRegistrant(null);
+        assertThat(controller.registerMerchant(ACTOR, request)).isEqualTo(response);
+        org.mockito.Mockito.verify(cmd).setRegistrant(ACTOR);
     }
 
     @Test
@@ -67,9 +70,9 @@ class MerchantControllerTest {
         UUID merchantId = UUID.randomUUID();
         MerchantDto dto = mock(MerchantDto.class);
         MerchantResponse response = mock(MerchantResponse.class);
-        when(getMerchantUseCase.getById(MerchantId.of(merchantId))).thenReturn(dto);
+        when(getMerchantUseCase.getById(MerchantId.of(merchantId), ACTOR)).thenReturn(dto);
         when(merchantRestMapper.toMerchantResponse(dto)).thenReturn(response);
 
-        assertThat(controller.getMerchant(merchantId)).isEqualTo(response);
+        assertThat(controller.getMerchant(ACTOR, merchantId)).isEqualTo(response);
     }
 }

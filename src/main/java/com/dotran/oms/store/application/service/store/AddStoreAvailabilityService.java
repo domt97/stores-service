@@ -8,6 +8,7 @@ import com.dotran.oms.store.application.mapper.StoreDataMapper;
 import com.dotran.oms.store.application.repository.MerchantRepository;
 import com.dotran.oms.store.application.repository.StoreAvailabilityRepository;
 import com.dotran.oms.store.application.repository.StoreRepository;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.store.application.usecase.store.AddStoreAvailabilityUseCase;
 import com.dotran.oms.store.common.constants.Constants;
 import com.dotran.oms.store.domain.model.StoreAvailability;
@@ -24,14 +25,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Slf4j
 public class AddStoreAvailabilityService implements AddStoreAvailabilityUseCase {
 
+    private final SellerAccessGuard accessGuard;
     private final MerchantRepository merchantRepository;
     private final StoreRepository storeRepository;
     private final StoreAvailabilityRepository storeAvailabilityRepository;
     private final StoreDataMapper storeDataMapper;
 
     @Override
-    @Transactional
+    @Transactional(timeout = 10)
     public StoreAvailabilityDto add(AddStoreAvailabilityCmd cmd) {
+        accessGuard.lockStoreEditor(cmd.getMerchantId(), cmd.getStoreId(), cmd.getActor());
         log.info("AddStoreAvailabilityService - add: START for storeId={}", cmd.getStoreId());
         if (!merchantRepository.existsById(cmd.getMerchantId())) {
             throw new NotFoundException(Constants.ERROR_MSG_MERCHANT_NOT_FOUND);

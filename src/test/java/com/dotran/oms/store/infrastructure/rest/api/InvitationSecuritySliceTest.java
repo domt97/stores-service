@@ -42,7 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * The invitation endpoints through the security chains and the error handlers (services mocked): every path needs a
- * token even in OPTIONAL mode; the error codes and bodies. That STAFF and strangers never lock an invitation is proven in
+ * token; the error codes and bodies. That STAFF and strangers never lock an invitation is proven in
  * the service test and against Postgres, not here.
  */
 @WebMvcTest(controllers = {InvitationController.class, InvitationAcceptController.class}, properties = {
@@ -72,7 +72,7 @@ class InvitationSecuritySliceTest {
     }
 
     @Test
-    @DisplayName("no token → 401 on …/invitations itself and on its sub-paths (OPTIONAL mode)")
+    @DisplayName("no token → 401 on …/invitations itself and on its sub-paths")
     void tokenRequired() throws Exception {
         mvc.perform(post("/v1/store/merchants/{m}/invitations", M).contentType(MediaType.APPLICATION_JSON)
                 .content(body("STAFF", "[]"))).andExpect(status().isUnauthorized());

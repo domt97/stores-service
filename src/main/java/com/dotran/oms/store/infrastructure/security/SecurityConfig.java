@@ -17,8 +17,9 @@ import java.util.List;
 
 /**
  * Access tokens (ADR 0008) with oms-core's {@link OmsSecurity}: three chains, settings under {@code oms.security}
- * (application.yaml). Until stores PR B, {@code /v1} runs in OPTIONAL mode (no token passes as anonymous, a sent token
- * must be valid) except the paths listed in {@code authenticated-paths}, and {@code /internal} is OPEN. The
+ * (application.yaml). Every {@code /v1} request needs a user token, except the {@code anonymous-paths}: the three reads the
+ * storefront makes (BR-USR-05). What the user may do is decided per merchant and store by {@code SellerAccessGuard} and
+ * {@code MerchantAccessPolicy}. {@code /internal} is OPEN until the services authenticate to each other. The
  * {@code /v1/store/admin/**} paths need the {@code platform-admin} role from an {@code oms-admin} token. Every other path
  * is denied (API docs only with {@code public-docs}, localdev). No denial listener: stores has no actuator yet, the
  * WARN line per denial is the signal (D-A5).

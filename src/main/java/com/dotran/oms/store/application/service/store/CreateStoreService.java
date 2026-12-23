@@ -1,12 +1,13 @@
 package com.dotran.oms.store.application.service.store;
 
 import com.dotran.oms.core.annotation.UseCase;
-import com.dotran.oms.store.application.repository.MerchantRepository;
 import com.dotran.oms.core.exception.NotFoundException;
 import com.dotran.oms.store.application.command.store.CreateStoreCmd;
 import com.dotran.oms.store.application.dto.StoreDetailDto;
 import com.dotran.oms.store.application.mapper.StoreDataMapper;
+import com.dotran.oms.store.application.repository.MerchantRepository;
 import com.dotran.oms.store.application.repository.StoreRepository;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.store.application.usecase.store.CreateStoreUseCase;
 import com.dotran.oms.store.common.constants.Constants;
 import com.dotran.oms.store.domain.model.Merchant;
@@ -18,13 +19,15 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class CreateStoreService implements CreateStoreUseCase {
 
+    private final SellerAccessGuard accessGuard;
     private final StoreRepository storeRepository;
     private final MerchantRepository merchantRepository;
     private final StoreDataMapper storeDataMapper;
 
     @Override
-    @Transactional
+    @Transactional(timeout = 10)
     public StoreDetailDto create(CreateStoreCmd cmd) {
+        accessGuard.lockOwner(cmd.getMerchantId(), cmd.getActor());
         Merchant merchant = merchantRepository.findById(cmd.getMerchantId())
                 .orElseThrow(() -> new NotFoundException(Constants.ERROR_MSG_MERCHANT_NOT_FOUND));
         Store store = Store.initStore(merchant.getId(),

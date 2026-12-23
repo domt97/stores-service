@@ -1,5 +1,6 @@
 package com.dotran.oms.store.infrastructure.rest.api;
 
+import com.dotran.oms.core.domain.id.UserId;
 import com.dotran.oms.store.application.dto.impex.ImportUploadDto;
 import com.dotran.oms.store.application.usecase.impex.CreateImportUploadUseCase;
 import com.dotran.oms.store.infrastructure.rest.dto.request.CreateImportUploadRequest;
@@ -56,6 +57,8 @@ import static org.mockito.Mockito.when;
 @DisplayName("StoreProductController")
 class StoreProductControllerTest {
 
+    private static final UserId ACTOR = UserId.of("kc-lan");
+
     @Mock private CreateStoreProductUseCase createStoreProductUseCase;
     @Mock private UpdateStoreProductUseCase updateStoreProductUseCase;
     @Mock private GetStoreProductDetailUseCase getStoreProductDetailUseCase;
@@ -81,9 +84,10 @@ class StoreProductControllerTest {
         when(createStoreProductUseCase.createProduct(cmd)).thenReturn(dto);
         when(storeProductRestMapper.toStoreProductResponse(dto)).thenReturn(response);
 
-        StoreProductResponse result = controller.create(merchantId, storeId, request);
+        StoreProductResponse result = controller.create(ACTOR, merchantId, storeId, request);
 
         assertThat(result).isEqualTo(response);
+        verify(cmd).setActor(ACTOR);
     }
 
     @Test
@@ -167,11 +171,12 @@ class StoreProductControllerTest {
         when(request.getFileName()).thenReturn("file.xlsx");
         when(importStoreProductUseCase.execute(any())).thenReturn(importResult);
 
-        ImportResult result = controller.importProducts(merchantId, storeId, request);
+        ImportResult result = controller.importProducts(ACTOR, merchantId, storeId, request);
 
         assertThat(result).isEqualTo(importResult);
         verify(importStoreProductUseCase).execute(argThat(cmd -> cmd.getMerchantId().equals(MerchantId.of(merchantId))
-                && cmd.getStoreId().equals(StoreId.of(storeId)) && cmd.getFileName().equals("file.xlsx")));
+                && cmd.getStoreId().equals(StoreId.of(storeId)) && cmd.getFileName().equals("file.xlsx")
+                && ACTOR.equals(cmd.getActor())));
     }
 
     @Test
@@ -188,12 +193,13 @@ class StoreProductControllerTest {
         when(updateStoreProductUseCase.updateProduct(cmd)).thenReturn(dto);
         when(storeProductRestMapper.toStoreProductResponse(dto)).thenReturn(response);
 
-        StoreProductResponse result = controller.update(merchantId, storeId, productId, request);
+        StoreProductResponse result = controller.update(ACTOR, merchantId, storeId, productId, request);
 
         assertThat(result.getVersion()).isEqualTo(4);
         assertThat(cmd.getMerchantId()).isEqualTo(MerchantId.of(merchantId));
         assertThat(cmd.getStoreId()).isEqualTo(StoreId.of(storeId));
         assertThat(cmd.getProductId()).isEqualTo(ProductId.of(productId));
+        assertThat(cmd.getActor()).isEqualTo(ACTOR);
     }
 
     @Test
@@ -205,11 +211,11 @@ class StoreProductControllerTest {
                 Instant.parse("2026-11-14T10:15:00Z"), 5242880L);
         when(createImportUploadUseCase.create(any())).thenReturn(dto);
 
-        ResponseEntity<ImportUploadResponse> response = controller.createImportUpload(merchantId, storeId,
+        ResponseEntity<ImportUploadResponse> response = controller.createImportUpload(ACTOR, merchantId, storeId,
                 CreateImportUploadRequest.builder().sizeBytes(new BigDecimal("1234")).build());
 
         verify(createImportUploadUseCase).create(argThat(cmd -> cmd.merchantId().equals(MerchantId.of(merchantId))
-                && cmd.storeId().equals(StoreId.of(storeId)) && cmd.sizeBytes() == 1234L));
+                && cmd.storeId().equals(StoreId.of(storeId)) && cmd.sizeBytes() == 1234L && ACTOR.equals(cmd.actor())));
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
         assertThat(response.getBody()).isEqualTo(new ImportUploadResponse("f.xlsx", "http://s3/url", "PUT",

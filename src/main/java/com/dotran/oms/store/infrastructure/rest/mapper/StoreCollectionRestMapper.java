@@ -17,6 +17,7 @@ import java.util.UUID;
 public interface StoreCollectionRestMapper {
 
     @Mapping(target = "productIds", source = "productIds", qualifiedByName = "mapProductIds")
+    @Mapping(target = "actor", ignore = true) // set by the controller
     CreateStoreCollectionCmd fromRequestToCreateCmd(UpsertStoreCollectionRequest request);
 
     @Named("mapProductIds")

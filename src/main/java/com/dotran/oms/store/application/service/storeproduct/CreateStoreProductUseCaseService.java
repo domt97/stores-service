@@ -1,6 +1,7 @@
 package com.dotran.oms.store.application.service.storeproduct;
 
 import com.dotran.oms.core.annotation.UseCase;
+import com.dotran.oms.core.domain.id.SKU;
 import com.dotran.oms.core.exception.NotFoundException;
 import com.dotran.oms.store.application.command.storeproduct.CreateStoreProductCmd;
 import com.dotran.oms.store.application.dto.StoreProductDetailDto;
@@ -10,13 +11,13 @@ import com.dotran.oms.store.application.repository.MerchantRepository;
 import com.dotran.oms.store.application.repository.OutboxEventRepository;
 import com.dotran.oms.store.application.repository.StoreProductRepository;
 import com.dotran.oms.store.application.repository.StoreRepository;
+import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.store.application.usecase.storeproduct.CreateStoreProductUseCase;
 import com.dotran.oms.store.common.constants.Constants;
 import com.dotran.oms.store.domain.event.OutboxEvent;
 import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
 import com.dotran.oms.store.domain.model.ProductSku;
 import com.dotran.oms.store.domain.model.StoreProduct;
-import com.dotran.oms.core.domain.id.SKU;
 import lombok.RequiredArgsConstructor;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +28,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class CreateStoreProductUseCaseService implements CreateStoreProductUseCase {
 
+    private final SellerAccessGuard accessGuard;
     private final StoreProductRepository storeProductRepository;
     private final MerchantRepository merchantRepository;
     private final StoreRepository storeRepository;
@@ -35,8 +37,10 @@ public class CreateStoreProductUseCaseService implements CreateStoreProductUseCa
     private final OutboxEventHelper outboxEventHelper;
 
     @Override
-    @Transactional
+    @Transactional(timeout = 10)
     public StoreProductDetailDto createProduct(CreateStoreProductCmd createStoreProductCmd) {
+        accessGuard.lockStoreEditor(createStoreProductCmd.getMerchantId(), createStoreProductCmd.getStoreId(),
+                createStoreProductCmd.getActor());
         if (!merchantRepository.existsById(createStoreProductCmd.getMerchantId())) {
             throw new NotFoundException(Constants.ERROR_MSG_MERCHANT_NOT_FOUND);
         }

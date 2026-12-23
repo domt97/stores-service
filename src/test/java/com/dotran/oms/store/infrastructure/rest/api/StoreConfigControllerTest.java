@@ -1,5 +1,6 @@
 package com.dotran.oms.store.infrastructure.rest.api;
 
+import com.dotran.oms.core.domain.id.UserId;
 import com.dotran.oms.store.application.command.storeconfig.UpdateBusinessHourCmd;
 import com.dotran.oms.store.application.command.storeconfig.UpdateStoreConfigCmd;
 import com.dotran.oms.store.application.dto.StoreDetailDto;
@@ -29,6 +30,8 @@ import static org.mockito.Mockito.when;
 @DisplayName("StoreConfigController")
 class StoreConfigControllerTest {
 
+    private static final UserId ACTOR = UserId.of("kc-lan");
+
     @Mock private SettingStoreBusinessHourUseCase settingStoreBusinessHourUseCase;
     @Mock private SettingStoreConfigUseCase settingStoreConfigUseCase;
     @Mock private StoreRestMapper storeRestMapper;
@@ -47,10 +50,10 @@ class StoreConfigControllerTest {
         StoreDetailResponse response = mock(StoreDetailResponse.class);
 
         when(storeRestMapper.fromListRequestToUpdateBusinessHourCmd(List.of(hourRequest))).thenReturn(List.of(cmd));
-        when(settingStoreBusinessHourUseCase.setupBusinessHour(eq(merchantId), eq(storeId), any())).thenReturn(dto);
+        when(settingStoreBusinessHourUseCase.setupBusinessHour(eq(merchantId), eq(storeId), any(), eq(ACTOR))).thenReturn(dto);
         when(storeRestMapper.toStoreDetailResponse(dto)).thenReturn(response);
 
-        StoreDetailResponse result = controller.updateBusinessHour(merchantId, storeId, List.of(hourRequest));
+        StoreDetailResponse result = controller.updateBusinessHour(ACTOR, merchantId, storeId, List.of(hourRequest));
 
         assertThat(result).isEqualTo(response);
     }
@@ -66,10 +69,10 @@ class StoreConfigControllerTest {
         StoreDetailResponse response = mock(StoreDetailResponse.class);
 
         when(storeRestMapper.fromUpdateStoreConfigToCmd(request)).thenReturn(cmd);
-        when(settingStoreConfigUseCase.setupStoreConfig(merchantId, storeId, cmd)).thenReturn(dto);
+        when(settingStoreConfigUseCase.setupStoreConfig(merchantId, storeId, cmd, ACTOR)).thenReturn(dto);
         when(storeRestMapper.toStoreDetailResponse(dto)).thenReturn(response);
 
-        StoreDetailResponse result = controller.updateBaseConfig(merchantId, storeId, request);
+        StoreDetailResponse result = controller.updateBaseConfig(ACTOR, merchantId, storeId, request);
 
         assertThat(result).isEqualTo(response);
     }

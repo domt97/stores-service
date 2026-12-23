@@ -22,10 +22,8 @@ import java.time.Clock;
 import java.time.temporal.ChronoUnit;
 
 /**
- * Seller self-registration (BR-MER-06): the merchant is ACTIVE immediately (BR-MER-05). A signed-in registrant becomes
- * its OWNER (BR-MER-08), with the OWNER's MerchantMemberChanged snapshot, in the same transaction. Until stores PR B a
- * request without a token still registers (optional mode): that merchant has no OWNER until the platform admin assigns
- * one.
+ * Seller self-registration (BR-MER-06): the merchant is ACTIVE immediately (BR-MER-05). The signed-in
+ * registrant becomes its OWNER (BR-MER-08), with the OWNER's MerchantMemberChanged snapshot, in the same transaction.
  */
 @UseCase
 @RequiredArgsConstructor
@@ -43,7 +41,7 @@ public class CreateMerchantService implements CreateMerchantUseCase {
     @Transactional
     public MerchantDto create(CreateMerchantCmd cmd) {
         // The token's sub is only checked by oms-core's UserId rule; a member id must also be one order-service accepts.
-        UserId registrant = cmd.getRegistrant() == null ? null : MemberUserIds.require(cmd.getRegistrant().getValue());
+        UserId registrant = MemberUserIds.require(cmd.getRegistrant().getValue());
         Merchant merchant = Merchant.register(cmd.getCode(), cmd.getName());
 
         if (merchantRepository.existsByCode(merchant.getCode())) {
@@ -51,18 +49,12 @@ public class CreateMerchantService implements CreateMerchantUseCase {
         }
 
         Merchant created = merchantRepository.create(merchant);
-        if (registrant == null) {
-            log.info("Merchant registered without an OWNER (no token): id = {}, code = {}", created.getId().getValue(),
-                    created.getCode());
-        } else {
-            MerchantMember owner = MerchantMember.newOwner(created.getId(), registrant, registrant,
-                    clock.instant().truncatedTo(ChronoUnit.MICROS));
-            memberRepository.insert(owner);
-            outboxEventRepository.save(outboxEventHelper.createMerchantMemberChangedOutboxEvent(owner, 0));
-            log.info("Merchant registered: id = {}, code = {}, owner memberId = {}", created.getId().getValue(),
-                    created.getCode(), owner.getId().getValue());
-        }
-
+        MerchantMember owner = MerchantMember.newOwner(created.getId(), registrant, registrant,
+                clock.instant().truncatedTo(ChronoUnit.MICROS));
+        memberRepository.insert(owner);
+        outboxEventRepository.save(outboxEventHelper.createMerchantMemberChangedOutboxEvent(owner, 0));
+        log.info("Merchant registered: id = {}, code = {}, owner memberId = {}", created.getId().getValue(),
+                created.getCode(), owner.getId().getValue());
         return merchantDataMapper.toMerchantDto(created);
     }
 }

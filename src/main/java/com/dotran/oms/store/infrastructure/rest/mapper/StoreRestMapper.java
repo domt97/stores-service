@@ -29,10 +29,12 @@ public abstract class StoreRestMapper {
 
     @Mapping(target = "merchantId", ignore = true) // taken from the path by the controller
     @Mapping(target = "ownerId", expression = "java(idMapper.toCustomerId(request.getOwnerId()))")
+    @Mapping(target = "actor", ignore = true) // set by the controller
     public abstract CreateStoreCmd fromRequestToCmd(CreateStoreRequest request);
 
     @Mapping(target = "storeId", expression = "java(idMapper.toStoreId(storeId))")
     @Mapping(target = "merchantId", expression = "java(idMapper.toMerchantId(merchantId))")
+    @Mapping(target = "actor", ignore = true) // set by the controller
     public abstract CloseStoreCmd fromRequestToCloseStoreCmd(UUID merchantId, UUID storeId);
 
     public abstract UpdateBusinessHourCmd fromRequestToUpdateBusinessHourCmd(BusinessHourRequest request);
@@ -41,6 +43,7 @@ public abstract class StoreRestMapper {
 
     public abstract UpdateStoreConfigCmd fromUpdateStoreConfigToCmd(UpdateStoreConfigRequest updateStoreConfigRequest);
 
+    @Mapping(target = "actor", ignore = true) // set by the controller
     public abstract AddStoreAvailabilityCmd fromRequestToAddStoreAvailabilityCmd(AddStoreAvailabilityRequest request);
 
     public abstract StoreDetailResponse toStoreDetailResponse(StoreDetailDto dto);
