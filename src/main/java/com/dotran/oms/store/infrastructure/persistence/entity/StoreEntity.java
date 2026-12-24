@@ -47,8 +47,6 @@ public class StoreEntity {
     @Column(nullable = false, unique = true)
     private String code;
 
-    private UUID ownerId;
-
     private String email;
 
     private String phone;

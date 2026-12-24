@@ -103,7 +103,7 @@ abstract class SellerApplicationIT {
             {"name": "Tea", "skus": [{"sku": "%s", "name": "L", "price": 35000, "currency": "VND"}],
              "images": [{"imageUrl": "https://img.test/tea.jpg", "displayOrder": 1}]}""";
 
-    static final Endpoint CREATE_STORE = Endpoint.of("POST " + M + "/stores").body(store("NEW1", null));
+    static final Endpoint CREATE_STORE = Endpoint.of("POST " + M + "/stores").body(store("NEW1"));
     static final Endpoint CLOSE = Endpoint.of("PUT " + S + "/close");
     static final Endpoint UPDATE_PRODUCT = Endpoint.of("PUT " + S + "/products/{productId}").body("""
             {"version": 0, "name": "Green tea", "status": "ACTIVE", "images": [],
@@ -187,8 +187,8 @@ abstract class SellerApplicationIT {
         foreignStore = UUID.randomUUID();
         jdbc.update("INSERT INTO stores (id, merchant_id, name, code, status) VALUES (?, ?, 'Pho', 'PHO1', 'ACTIVE')",
                 foreignStore, foreign);
-        store = id(ok(OWNER, HttpMethod.POST, "/v1/store/merchants/" + merchant + "/stores", store("Q1", null)));
-        otherStore = id(ok(OWNER, HttpMethod.POST, "/v1/store/merchants/" + merchant + "/stores", store("Q2", null)));
+        store = id(ok(OWNER, HttpMethod.POST, "/v1/store/merchants/" + merchant + "/stores", store("Q1")));
+        otherStore = id(ok(OWNER, HttpMethod.POST, "/v1/store/merchants/" + merchant + "/stores", store("Q2")));
         String path = "/v1/store/merchants/" + merchant + "/stores/" + store;
         product = id(ok(OWNER, HttpMethod.POST, path + "/products", PRODUCT.formatted("TEA-L")));
         collection = id(ok(OWNER, HttpMethod.POST, path + "/collections",
@@ -271,12 +271,17 @@ abstract class SellerApplicationIT {
                 .build();
     }
 
-    static String store(String code, UUID ownerId) {
+    static String store(String code) {
+        return store(code, null);
+    }
+
+    /** {@code ownerId}: the raw JSON value an older client still sends; null = not in the body. */
+    static String store(String code, String ownerId) {
         return """
                 {"code": "%s", "name": "Store", "email": "shop@example.com", "phone": "0901", %s
                  "address": {"addressLine1": "1 Le Loi", "city": "HCMC", "country": "VN", "phone": "0901"},
                  "config": {"timeZone": "Asia/Ho_Chi_Minh", "currency": "VND", "preparationTimeMinutes": 20},
-                 "businessHours": %s}""".formatted(code, ownerId == null ? "" : "\"ownerId\": \"" + ownerId + "\",",
+                 "businessHours": %s}""".formatted(code, ownerId == null ? "" : "\"ownerId\": " + ownerId + ",",
                 hours("07:00"));
     }
 

@@ -43,7 +43,6 @@ public abstract class StoreDataMapper {
 
     @Mapping(target = "id", source = "id.value")
     @Mapping(target = "merchantId", source = "merchantId.value")
-    @Mapping(target = "ownerId", source = "ownerId.value")
     @Mapping(target = "address", source = "address", qualifiedByName = "toAddressDto")
     @Mapping(target = "config", source = "config", qualifiedByName = "toConfigDto")
     @Mapping(target = "businessHours", source = "businessHours", qualifiedByName = "toListBusinessHourDto")

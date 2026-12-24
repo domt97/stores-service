@@ -1,6 +1,5 @@
 package com.dotran.oms.store.domain.model;
 
-import com.dotran.oms.core.domain.id.CustomerId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.store.common.id.StoreAvailabilityId;
 import com.dotran.oms.core.domain.id.StoreId;
@@ -41,7 +40,7 @@ class StoreOpenAtTest {
         return Store.builder()
                 .id(StoreId.newStoreId())
                 .merchantId(MerchantId.newMerchantId())
-                .name("Store").code("S1").ownerId(CustomerId.newCustomerId())
+                .name("Store").code("S1")
                 .status(status)
                 .config(timeZone == null ? null : StoreConfig.builder().timeZone(timeZone).currency("VND").build())
                 .businessHours(hours == null ? null : new ArrayList<>(hours))

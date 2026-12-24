@@ -1,7 +1,6 @@
 package com.dotran.oms.store.application.service.store;
 
 import com.dotran.oms.store.application.service.member.SellerAccessGuard;
-import com.dotran.oms.core.domain.id.CustomerId;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.exception.NotFoundException;
@@ -79,7 +78,6 @@ class CreateStoreServiceTest {
                 .merchantId(merchantId)
                 .name("My Store")
                 .code("STR001")
-                .ownerId(CustomerId.newCustomerId())
                 .email("store@test.com")
                 .phone("0123456789")
                 .build();

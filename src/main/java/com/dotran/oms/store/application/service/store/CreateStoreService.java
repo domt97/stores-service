@@ -33,7 +33,6 @@ public class CreateStoreService implements CreateStoreUseCase {
         Store store = Store.initStore(merchant.getId(),
                 cmd.getName(),
                 cmd.getCode(),
-                cmd.getOwnerId(),
                 cmd.getEmail(),
                 cmd.getPhone());
 

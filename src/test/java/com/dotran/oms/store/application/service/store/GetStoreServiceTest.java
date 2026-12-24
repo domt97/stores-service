@@ -54,7 +54,7 @@ class GetStoreServiceTest {
         GetStoreCmd cmd = GetStoreCmd.builder().merchantId(merchantId).storeId(storeId).build();
 
         Store store = mock(Store.class);
-        StoreDetailDto expectedDto = StoreDetailDto.builder().id(UUID.randomUUID()).name("My Store").ownerId("creator")
+        StoreDetailDto expectedDto = StoreDetailDto.builder().id(UUID.randomUUID()).name("My Store")
                 .email("shop@example.com").phone("0901").build();
 
         when(storeRepository.findByMerchantIdAndStoreId(merchantId, storeId)).thenReturn(Optional.of(store));
@@ -63,8 +63,6 @@ class GetStoreServiceTest {
         StoreDetailDto result = getStoreService.getStoreByMerchantIdAndStoreId(cmd);
 
         assertThat(result).isSameAs(expectedDto);
-        // read without a sign-in: the creator's user id is not public, the shop's contact data is
-        assertThat(result.getOwnerId()).isNull();
         assertThat(result.getEmail()).isEqualTo("shop@example.com");
         assertThat(result.getPhone()).isEqualTo("0901");
     }

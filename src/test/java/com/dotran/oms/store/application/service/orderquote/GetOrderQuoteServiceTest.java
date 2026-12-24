@@ -1,6 +1,5 @@
 package com.dotran.oms.store.application.service.orderquote;
 
-import com.dotran.oms.core.domain.id.CustomerId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.domain.id.SKU;
 import com.dotran.oms.store.common.id.StoreAvailabilityId;
@@ -84,7 +83,7 @@ class GetOrderQuoteServiceTest {
 
     private Store store() {
         return Store.builder().id(storeId).merchantId(merchantId).name("Store One").code("S1")
-                .ownerId(CustomerId.newCustomerId()).status(StoreStatus.ACTIVE)
+                .status(StoreStatus.ACTIVE)
                 .config(StoreConfig.builder().timeZone("Asia/Ho_Chi_Minh").currency("VND").autoAcceptOrder(true)
                         .maxOrdersPerDay(50).preparationTimeMinutes(15).build())
                 .businessHours(new ArrayList<>(List.of(BusinessHour.builder().dayOfWeek(DayOfWeek.MONDAY)

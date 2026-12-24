@@ -1,6 +1,5 @@
 package com.dotran.oms.store.application.command.store;
 
-import com.dotran.oms.core.domain.id.CustomerId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.domain.id.UserId;
 import com.dotran.oms.store.application.command.common.AddressCmd;
@@ -20,8 +19,6 @@ public class CreateStoreCmd {
     private String code;
 
     private String name;
-
-    private CustomerId ownerId;
 
     private String email;
 

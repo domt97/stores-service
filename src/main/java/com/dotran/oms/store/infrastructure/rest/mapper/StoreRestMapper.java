@@ -28,7 +28,6 @@ public abstract class StoreRestMapper {
     protected InternalIdMapper idMapper;
 
     @Mapping(target = "merchantId", ignore = true) // taken from the path by the controller
-    @Mapping(target = "ownerId", expression = "java(idMapper.toCustomerId(request.getOwnerId()))")
     @Mapping(target = "actor", ignore = true) // set by the controller
     public abstract CreateStoreCmd fromRequestToCmd(CreateStoreRequest request);
 
@@ -46,6 +45,7 @@ public abstract class StoreRestMapper {
     @Mapping(target = "actor", ignore = true) // set by the controller
     public abstract AddStoreAvailabilityCmd fromRequestToAddStoreAvailabilityCmd(AddStoreAvailabilityRequest request);
 
+    @Mapping(target = "ownerId", ignore = true) // always null
     public abstract StoreDetailResponse toStoreDetailResponse(StoreDetailDto dto);
 
     public abstract StoreAvailabilityResponse toStoreAvailabilityResponse(StoreAvailabilityDto dto);

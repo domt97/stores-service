@@ -89,7 +89,7 @@ public class StoreController {
         return storeRestMapper.toStoreDetailResponse(storeDetailDto);
     }
 
-    @Operation(summary = "Get store details", description = "Retrieves detailed information about a specific store. Open without a token (storefront): ownerId is always null here")
+    @Operation(summary = "Get store details", description = "Retrieves detailed information about a specific store. Open without a token (storefront). ownerId is always null")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Store found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = StoreDetailResponse.class))),
