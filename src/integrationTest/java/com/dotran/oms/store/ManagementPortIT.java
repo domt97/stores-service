@@ -21,8 +21,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The real two-port wiring, which MockMvc cannot build (a deliberate departure from sa-testing-strategy rule 8: random
  * ports): the whole application on a random main port and a random management port. Spring Boot applies the parent's
  * security filter chain to the management context, so on the management port an unknown path is 401 (not 404). The paths
- * the chain leaves open ({@code /internal}, the storefront's reads) are 404 there: that context has none of the
- * application's controllers. The issuer and JWK URIs are dummies: no well-formed token is sent (it would make the service
+ * the chain leaves open (the storefront's reads) are 404 there: that context has none of the application's controllers.
+ * {@code /internal} needs a service token, so without one it is 401 on both ports. The issuer and JWK URIs are dummies: no well-formed token is sent (it would make the service
  * fetch keys, a 503), so nothing is fetched. Flyway has its own connection settings here: without them it would migrate
  * the developer's local database.
  */
@@ -90,20 +90,21 @@ class ManagementPortIT {
     }
 
     @Test
-    @DisplayName("the paths the chain leaves open work on the main port and do not exist on the management port")
+    @DisplayName("an anonymous read works on the main port and does not exist on the management port; /internal is 401 on both")
     void noApplicationOnTheManagementPort() throws Exception {
         String quote = "/internal/v1/store" + STORE + "/order-quote";
         String search = "/v1/store" + STORE + "/products/search";
-        // main port: the controllers answer (an unknown merchant), with the service's error body
-        assertThat(send(serverPort, "POST", quote, null).body()).contains("Merchant not found");
+        // main port: the controller answers (an unknown merchant), with the service's error body
         assertThat(send(serverPort, "GET", search, null).body()).contains("Merchant not found");
 
-        HttpResponse<String> managementQuote = send(managementPort, "POST", quote, null);
         HttpResponse<String> managementSearch = send(managementPort, "GET", search, null);
-        assertThat(managementQuote.statusCode()).isEqualTo(404);
-        assertThat(managementQuote.body()).doesNotContain("Merchant not found");
         assertThat(managementSearch.statusCode()).isEqualTo(404);
         assertThat(managementSearch.body()).doesNotContain("Merchant not found");
+        // /internal needs a service token on both ports
+        for (int port : new int[]{serverPort, managementPort}) {
+            assertThat(send(port, "POST", quote, null).statusCode()).isEqualTo(401);
+            assertThat(send(port, "POST", quote, "Bearer garbage").statusCode()).isEqualTo(401);
+        }
     }
 
     @Test

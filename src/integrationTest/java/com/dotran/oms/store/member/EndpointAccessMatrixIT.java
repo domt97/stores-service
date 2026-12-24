@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -28,6 +29,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -64,7 +66,7 @@ class EndpointAccessMatrixIT {
         AUTHENTICATED,
         /** platform-admin from an oms-admin token. */
         ADMIN,
-        /** /internal, OPEN until step 14. */
+        /** A service token of a client in app.security.internal-clients (InternalAccessSliceTest). */
         INTERNAL
     }
 
@@ -142,6 +144,17 @@ class EndpointAccessMatrixIT {
             }
         }
         assertThat(actual).containsExactlyInAnyOrderElementsOf(EXPECTED.keySet());
+    }
+
+    @Test
+    @DisplayName("/internal without a token: 401 on every handler")
+    void internalNeedsAToken() throws Exception {
+        assertThat(handlers(Access.INTERNAL)).isNotEmpty();
+        for (String handler : handlers(Access.INTERNAL)) {
+            String[] parts = handler.split(" ", 2);
+            String path = parts[1].replaceAll("\\{[^}]+}", UUID.randomUUID().toString());
+            mvc.perform(request(HttpMethod.valueOf(parts[0]), path)).andExpect(status().isUnauthorized());
+        }
     }
 
     @Test

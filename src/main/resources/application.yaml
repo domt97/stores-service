@@ -52,13 +52,15 @@ aws:
 
 oms:
   # Access tokens (ADR 0008, oms-core 1.3.0 OmsSecurity; SecurityConfig). /v1 needs a user token except the
-  # anonymous-paths; /internal is OPEN until the services authenticate to each other (logs a WARN at startup).
+  # anonymous-paths; /internal needs a service token (audience oms-internal) of one of app.security.internal-clients.
   security:
     # No defaults: a missing setting fails the startup (localdev sets the local Keycloak in application-localdev.yaml).
     issuer-uri: ${OMS_SECURITY_ISSUER_URI}
     jwk-set-uri: ${OMS_SECURITY_JWK_SET_URI}
     v1-mode: ENFORCE
-    internal-mode: OPEN
+    # OMS_SECURITY_INTERNALMODE=OPEN is for emergencies: calls without a token pass again, but one that is sent is still
+    # checked. So it helps with a wrong client list, not with a wrong issuer or keys that cannot be loaded.
+    internal-mode: ENFORCE
     # The storefront's reads (BR-USR-05), until the public catalog exists: exactly the stores-service paths oms-gateway
     # opens without a session. Their use cases check no membership, so never widen a pattern.
     anonymous-paths:
@@ -81,6 +83,11 @@ oms:
         client: oms-admin
 
 app:
+  security:
+    # Who may call /internal (the token's azp): order-service (order-quote) and ops (support). A new caller must be added here first.
+    internal-clients:
+      - order-service
+      - ops
   logging:
     mdc:
       fields:
