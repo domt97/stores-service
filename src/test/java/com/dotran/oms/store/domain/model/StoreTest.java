@@ -1,6 +1,5 @@
 package com.dotran.oms.store.domain.model;
 
-import com.dotran.oms.core.domain.id.CustomerId;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.exception.BusinessException;
@@ -28,7 +27,6 @@ class StoreTest {
                 .merchantId(MerchantId.newMerchantId())
                 .name("Test Store")
                 .code("TST001")
-                .ownerId(CustomerId.newCustomerId())
                 .status(StoreStatus.ACTIVE)
                 .businessHours(new ArrayList<>())
                 .createdAt(Instant.now())
@@ -42,7 +40,6 @@ class StoreTest {
                 .merchantId(MerchantId.newMerchantId())
                 .name("Test Store")
                 .code("TST001")
-                .ownerId(CustomerId.newCustomerId())
                 .status(StoreStatus.CLOSED)
                 .businessHours(new ArrayList<>())
                 .createdAt(Instant.now())
@@ -244,7 +241,7 @@ class StoreTest {
         void createsActiveStore() {
             MerchantId merchantId = MerchantId.newMerchantId();
             Store store = Store.initStore(merchantId, "My Store", "STR001",
-                    CustomerId.newCustomerId(), "a@b.com", "0123456789");
+                    "a@b.com", "0123456789");
 
             assertThat(store.getStatus()).isEqualTo(StoreStatus.ACTIVE);
             assertThat(store.getMerchantId()).isEqualTo(merchantId);
@@ -255,7 +252,7 @@ class StoreTest {
         @DisplayName("initializes with an empty business hours list")
         void initializesWithEmptyBusinessHours() {
             Store store = Store.initStore(MerchantId.newMerchantId(), "My Store", "STR001",
-                    CustomerId.newCustomerId(), "a@b.com", "0123456789");
+                    "a@b.com", "0123456789");
 
             assertThat(store.getBusinessHours()).isNotNull().isEmpty();
         }

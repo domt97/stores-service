@@ -19,6 +19,7 @@ public class StoreDetailResponse {
     private String merchantId;
     private String name;
     private String code;
+    /** Always null, kept for older clients: the merchant's OWNER is a member (BR-MER-08) and never shown here (ADR 0010). */
     private String ownerId;
     private String email;
     private String phone;

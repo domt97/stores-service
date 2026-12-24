@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.ThrowingSupplier;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -15,7 +16,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.UUID;
 import java.util.stream.Stream;
 
 import static com.dotran.oms.store.member.EndpointAccessMatrixIT.Access.EDITOR_OF_STORE;
@@ -123,13 +123,26 @@ class SellerAccessIT extends SellerApplicationIT {
     }
 
     @Test
-    @DisplayName("create store: only the OWNER; without an ownerId it is stored as NULL")
+    @DisplayName("create store: only the OWNER")
     void createStore() throws Exception {
         refused(CREATE_STORE, Map.of(STRANGER, NO_MERCHANT, REMOVED, NO_MERCHANT, MANAGER, "403", STAFF, "403"));
 
         assertThat(call(CREATE_STORE, OWNER).getStatus()).isEqualTo(201);
         assertThat(jdbc.queryForMap("SELECT merchant_id, owner_id FROM stores WHERE code = 'NEW1'"))
                 .containsEntry("merchant_id", merchant).containsEntry("owner_id", null);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"6f1c5a54-6f0e-4a55-9d5c-0a4b9f0e1d2c\"", "\"not-a-uuid\"", "42", "{\"id\": 1}", "null"})
+    @DisplayName("create store with an ownerId, as older clients send it: ignored whatever it is, answered null, stored NULL")
+    void sentOwnerIdIsIgnored(String ownerId) throws Exception {
+        String stores = "/v1/store/merchants/" + merchant + "/stores";
+        String created = ok(OWNER, HttpMethod.POST, stores, store("WEB1", ownerId));
+
+        assertThat((Object) JsonPath.read(created, "$.ownerId")).isNull();
+        String detail = ok(null, HttpMethod.GET, stores + "/" + JsonPath.read(created, "$.id"), null);
+        assertThat((Object) JsonPath.read(detail, "$.ownerId")).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(owner_id) FROM stores", Integer.class)).isZero();
     }
 
     @Test
@@ -173,15 +186,12 @@ class SellerAccessIT extends SellerApplicationIT {
     }
 
     @Test
-    @DisplayName("the storefront's reads: 200 without a token; the store shows its contact data, never the creator's id")
+    @DisplayName("the storefront's reads: 200 without a token; the store shows its contact data")
     void storefront() throws Exception {
-        UUID creator = UUID.randomUUID();
-        String created = ok(OWNER, HttpMethod.POST, "/v1/store/merchants/" + merchant + "/stores", store("WEB1", creator));
-        assertThat((String) JsonPath.read(created, "$.ownerId")).isEqualTo(creator.toString());
         String path = "/v1/store/merchants/" + merchant + "/stores/";
 
-        String detail = ok(null, HttpMethod.GET, path + JsonPath.read(created, "$.id"), null);
-        assertThat(detail).doesNotContain(creator.toString()).contains("shop@example.com").contains("0901");
+        String detail = ok(null, HttpMethod.GET, path + store, null);
+        assertThat(detail).contains("shop@example.com").contains("0901");
         ok(null, HttpMethod.GET, path + store + "/products/search", null);
         ok(null, HttpMethod.GET, path + store + "/products/" + product, null);
         assertThat(perform(null, HttpMethod.GET, path + foreignStore, null).getStatus()).isEqualTo(404);
@@ -196,7 +206,7 @@ class SellerAccessIT extends SellerApplicationIT {
         assertThat(content()).isEqualTo(before);
 
         String id = JsonPath.read(ok("kc-new", HttpMethod.POST, "/v1/store/merchants", body), "$.id");
-        ok("kc-new", HttpMethod.POST, "/v1/store/merchants/" + id + "/stores", store("C1", null));
+        ok("kc-new", HttpMethod.POST, "/v1/store/merchants/" + id + "/stores", store("C1"));
     }
 
     @Test

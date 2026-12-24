@@ -19,7 +19,7 @@ Stores (config, address, business hours, availability windows), the store's **ow
 - **Spring Security** through oms-core 1.3.x (`infrastructure/security/SecurityConfig`, `oms.security` in
   `application.yaml`): `/v1` **ENFORCE** (401 without a token) except three anonymous storefront reads: `GET` store detail,
   product search and product detail (`anonymous-paths`; the same ones oms-gateway opens, so change both together). Their
-  use cases check no membership, and store detail never returns `ownerId` (`GetStoreService`). `/internal`:
+  use cases check no membership, and `ownerId` in store answers is always null (a sent one is ignored; V16 cleared `stores.owner_id`, a later release drops the column). `/internal`:
   `internal-mode: ENFORCE`, a service token (audience `oms-internal`) whose `azp` is in `app.security.internal-clients` (`order-service`, `ops`; `InternalClientRule`), else
   401, or 403 for another client; a new caller must be added to that list first;
   `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
@@ -171,7 +171,7 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
 4. **Event?** If other contexts must know: build with `OutboxEventHelper`, save with `OutboxEventRepository` **in the same transaction**. Never use a Kafka client. Topic = `eventType` (PascalCase, unique across OMS). Add the JSON Schema + row to `oms-workspace/architecture/`.
 5. **REST**: controller under `/v1/store/merchants/{merchantId}/stores/...`, request DTO with Jakarta validation, `@CurrentUser UserId actor` as the first parameter and set on the command, map Request → Cmd and Dto → Response in `infrastructure/rest/mapper`.
 6. **Errors**: domain exception → handler in `StoreExceptionHandler` (extends `oms-core` `GlobalExceptionHandler`); messages in `common/constants/Constants`.
-7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V15`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `merchant_registration_counters` is keyed by `user_id` (it counts per account, not per merchant). Exception: `store.debezium_heartbeat`
+7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V16`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `merchant_registration_counters` is keyed by `user_id` (it counts per account, not per merchant). Exception: `store.debezium_heartbeat`
    belongs to the connector setup (`development` repo `sql/store-outbox-cdc.sql`), has no `merchant_id` and is not managed by
    Flyway today — do not add a migration for it while that script creates it (open question 55 in oms-workspace).
 8. **Tests** (mirror the package): domain model test, service test, controller test, adapter test. A seller endpoint also goes into `SellerUseCaseAccessTest`, `SellerSecuritySliceTest`, the table of `EndpointAccessMatrixIT` and the lists of `SellerApplicationIT` (the last two fail when a handler is missing).
@@ -191,7 +191,7 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   (`wal_level=logical`), Flyway into schema `store`, the JPA slice with the persistence adapters and the member services
   (`support/PostgresIT`); the outbox is always empty, so `support/WalSlot` reads what Debezium would publish. `MemberSqlIT`
   (V12 constraints by name), `MerchantRegistrationIT` (merchant + OWNER + event in one commit), `MerchantLimitIT` (the 5 per account, what gives a
-  place back, two registrations at once), `FlywayV15MigrationIT` (V15's count on a scratch schema stopped at V14), `OwnerTransferIT` (order,
+  place back, two registrations at once), `FlywayV15MigrationIT` (V15's count on a scratch schema stopped at V14), `FlywayV16MigrationIT`, `OwnerTransferIT` (order,
   races, a held row → `MEMBER_BUSY`, a member insert never waits on the transfer's merchant lock, the target inserted
   meanwhile → 409), `RepublishIT`, `InvitationSqlIT` (V13 by name), `InvitationWriteIT`, `InvitationListIT` (U15
   filter, keyset, query plans), `InvitationConcurrencyIT`, `InvitationAcceptIT` (every accept case, the snapshot's

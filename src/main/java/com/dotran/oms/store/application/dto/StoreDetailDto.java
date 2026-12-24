@@ -22,7 +22,6 @@ public class StoreDetailDto {
     private String merchantId;
     private String name;
     private String code;
-    private String ownerId;
     private String email;
     private String phone;
     private StoreStatus status;

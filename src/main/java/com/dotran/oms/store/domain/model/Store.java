@@ -10,7 +10,6 @@ import com.dotran.oms.store.domain.valueobject.OpenStatus;
 import com.dotran.oms.store.domain.enums.OpenReason;
 import com.dotran.oms.store.domain.enums.AvailabilityType;
 import com.dotran.oms.core.domain.AggregateRoot;
-import com.dotran.oms.core.domain.id.CustomerId;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.exception.BusinessException;
@@ -38,7 +37,6 @@ public class Store extends AggregateRoot<StoreId> {
     private MerchantId merchantId;
     private String name;
     private String code;
-    private CustomerId ownerId;
     private String email;
     private String phone;
     private StoreStatus status;
@@ -53,7 +51,6 @@ public class Store extends AggregateRoot<StoreId> {
     public static Store initStore(MerchantId merchantId,
                                   String name,
                                   String code,
-                                  CustomerId ownerId,
                                   String email,
                                   String phone) {
         return Store.builder()
@@ -61,7 +58,6 @@ public class Store extends AggregateRoot<StoreId> {
                 .merchantId(merchantId)
                 .name(name)
                 .code(code)
-                .ownerId(ownerId)
                 .email(email)
                 .phone(phone)
                 .status(StoreStatus.ACTIVE)

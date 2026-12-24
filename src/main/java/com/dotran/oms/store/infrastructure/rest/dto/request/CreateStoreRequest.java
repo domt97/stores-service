@@ -13,7 +13,6 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.util.List;
-import java.util.UUID;
 
 @Data
 @Builder
@@ -28,9 +27,6 @@ public class CreateStoreRequest {
     @NotBlank
     @Size(max = 255)
     private String name;
-
-    /** Optional and unused (open question 31 in oms-workspace): the merchant's OWNER is its member (BR-MER-08). */
-    private UUID ownerId;
 
     @Email
     @Size(max = 255)
