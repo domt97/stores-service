@@ -50,7 +50,7 @@ public class MerchantController {
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = MerchantResponse.class))),
             @ApiResponse(responseCode = "400", description = "Invalid request body, or a user id that cannot be a member", content = @Content),
             @ApiResponse(responseCode = "401", description = "No or invalid token", content = @Content),
-            @ApiResponse(responseCode = "409", description = "Merchant code already exists", content = @Content)
+            @ApiResponse(responseCode = "409", description = "Merchant code already exists (MERCHANT_CODE_TAKEN), or the user has registered 5 merchants already (MERCHANT_LIMIT_REACHED)", content = @Content)
     })
     @PostMapping("/merchants")
     @ResponseStatus(HttpStatus.CREATED)

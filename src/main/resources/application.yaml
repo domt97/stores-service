@@ -51,7 +51,7 @@ aws:
     store-product-bucket: ${AWS_S3_STORE_PRODUCT_BUCKET}
 
 oms:
-  # Access tokens (ADR 0008, oms-core 1.3.0 OmsSecurity; SecurityConfig). /v1 needs a user token except the
+  # Access tokens (ADR 0008, oms-core OmsSecurity; SecurityConfig). /v1 needs a user token except the
   # anonymous-paths; /internal needs a service token (audience oms-internal) of one of app.security.internal-clients.
   security:
     # No defaults: a missing setting fails the startup (localdev sets the local Keycloak in application-localdev.yaml).

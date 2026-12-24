@@ -172,7 +172,7 @@ abstract class SellerApplicationIT {
 
     @BeforeEach
     void seed() throws Exception {
-        jdbc.execute("TRUNCATE TABLE merchants, merchant_members, merchant_member_stores, merchant_invitations, "
+        jdbc.execute("TRUNCATE TABLE merchant_registration_counters, merchants, merchant_members, merchant_member_stores, merchant_invitations, "
                 + "merchant_invitation_stores, stores, store_addresses, store_configs, store_business_hours, "
                 + "store_availability, store_products, product_skus, product_images, store_collections, "
                 + "product_collections, outbox_events");

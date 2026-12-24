@@ -7,6 +7,8 @@ import com.dotran.oms.core.exception.NotFoundException;
 import com.dotran.oms.core.rest.ErrorResponse;
 import com.dotran.oms.store.domain.exception.MemberAccessNotFoundException;
 import com.dotran.oms.store.domain.exception.MemberBusyException;
+import com.dotran.oms.store.domain.exception.MerchantCodeAlreadyExistsException;
+import com.dotran.oms.store.domain.exception.MerchantLimitReachedException;
 import com.dotran.oms.store.application.impex.product.ImportBusyException;
 import com.dotran.oms.store.application.impex.product.StoreImportRunningException;
 import com.dotran.oms.store.domain.exception.StoreAlreadyClosedException;
@@ -80,6 +82,22 @@ class StoreExceptionHandlerTest {
         for (Meter meter : registry.getMeters()) {
             assertThat(meter.getId().getTags()).extracting(Tag::getKey).isSubsetOf("reason");
         }
+    }
+
+    @Test
+    @DisplayName("the two 409s of a registration have their own code; only the limit is counted")
+    void registrationConflicts() {
+        ErrorResponse taken = handler.merchantCodeAlreadyExistsException(new MerchantCodeAlreadyExistsException(), request);
+        assertThat(taken.getStatus()).isEqualTo(409);
+        assertThat(taken.getCode()).isEqualTo("MERCHANT_CODE_TAKEN");
+        assertThat(registry.get("store.merchant.limit_reached").counter().count()).isZero();
+
+        ErrorResponse limit = handler.merchantLimitReached(new MerchantLimitReachedException(), request);
+        assertThat(limit.getStatus()).isEqualTo(409);
+        assertThat(limit.getCode()).isEqualTo("MERCHANT_LIMIT_REACHED");
+        assertThat(limit.getError()).isEqualTo("You can register at most 5 merchants");
+        assertThat(registry.get("store.merchant.limit_reached").counter().count()).isEqualTo(1);
+        assertThat(refusals()).containsExactly(0.0, 0.0, 0.0);
     }
 
     @Test

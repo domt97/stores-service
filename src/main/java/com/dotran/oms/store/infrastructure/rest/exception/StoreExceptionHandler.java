@@ -10,6 +10,7 @@ import com.dotran.oms.store.domain.exception.OwnerConflictException;
 import com.dotran.oms.store.domain.exception.ProductVersionConflictException;
 import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
 import com.dotran.oms.store.domain.exception.MerchantCodeAlreadyExistsException;
+import com.dotran.oms.store.domain.exception.MerchantLimitReachedException;
 import com.dotran.oms.store.domain.exception.StoreAlreadyClosedException;
 import com.dotran.oms.store.domain.exception.StoreNotFoundException;
 import com.dotran.oms.store.infrastructure.metrics.AccessRefusalMetrics;
@@ -81,10 +82,20 @@ public class StoreExceptionHandler extends GlobalExceptionHandler {
 
         return ErrorResponse.builder()
                 .error(ex.getMessage())
+                .code(MerchantCodeAlreadyExistsException.CODE)
                 .timestamp(Instant.now())
                 .status(HttpStatus.CONFLICT.value())
                 .path(request.getRequestURI())
                 .build();
+    }
+
+    /** The account's sixth merchant (BR-MER-11): 409 {@code MERCHANT_LIMIT_REACHED}; counted, INFO, no stack trace. */
+    @ExceptionHandler(value = {MerchantLimitReachedException.class})
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse merchantLimitReached(MerchantLimitReachedException ex, HttpServletRequest request) {
+        refusals.merchantLimit();
+        log.info("Merchant registration refused: {}", ex.getCode());
+        return errorResponse(HttpStatus.CONFLICT, ex, request);
     }
 
     @ExceptionHandler(value = {ProductVersionConflictException.class, SkuCodeInUseException.class,

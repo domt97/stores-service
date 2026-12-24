@@ -22,6 +22,9 @@ import java.util.regex.Pattern;
 @EqualsAndHashCode(callSuper = true)
 public class Merchant extends AggregateRoot<MerchantId> {
 
+    /** Merchants one account may register, for the life of the account (BR-MER-11). */
+    public static final int MAX_REGISTERED_PER_USER = 5;
+
     /** Matches {@code merchants.code VARCHAR(50)}. */
     public static final int CODE_MAX_LENGTH = 50;
 

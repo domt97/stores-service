@@ -5,6 +5,7 @@ import com.dotran.oms.store.support.Concurrency;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.util.Map;
@@ -19,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The deadline of a seller write (10 s; an import's own setting, 4 s here) bounds how long it holds the acting member's
- * row. All three run at once: about 10 s in total.
+ * row, and a registration's how long it waits for another one of the same account. All run at once: about 10 s in total.
  */
 @DisplayName("Seller writes: the transaction deadline")
 class SellerWriteTimeoutIT extends SellerApplicationIT {
@@ -28,7 +29,7 @@ class SellerWriteTimeoutIT extends SellerApplicationIT {
     @DisplayName("rows held past the deadline: writes → 500 (not 409, not MEMBER_BUSY), import → 200 FAILED; nothing written")
     void deadline() throws Exception {
         Map<String, String> before = content();
-        ExecutorService pool = Executors.newFixedThreadPool(4);
+        ExecutorService pool = Executors.newFixedThreadPool(5);
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         try {
@@ -39,6 +40,8 @@ class SellerWriteTimeoutIT extends SellerApplicationIT {
                 jdbc.update("INSERT INTO product_skus (id, product_id, store_id, sku, name, price, currency, status, "
                         + "created_at, updated_at) VALUES (?, ?, ?, 'IMP-1', 'x', 1, 'VND', 'ACTIVE', now(), now())",
                         UUID.randomUUID(), product, store);
+                // an uncommitted registration of the same account: the next one waits for its counter row
+                jdbc.update("INSERT INTO merchant_registration_counters (user_id, registered) VALUES ('kc-new', 1)");
                 held.countDown();
                 try {
                     assertThat(release.await(25, TimeUnit.SECONDS)).isTrue();
@@ -50,6 +53,8 @@ class SellerWriteTimeoutIT extends SellerApplicationIT {
             Concurrency.await(held);
             Future<MockHttpServletResponse> update = pool.submit(() -> call(UPDATE_PRODUCT, MANAGER));
             Future<MockHttpServletResponse> removeProducts = pool.submit(() -> call(REMOVE_PRODUCTS, OWNER));
+            Future<MockHttpServletResponse> register = pool.submit(() -> perform("kc-new", HttpMethod.POST,
+                    "/v1/store/merchants", "{\"code\": \"COFFEE\", \"name\": \"Coffee\"}"));
             Future<MockHttpServletResponse> imported = pool.submit(() -> call(IMPORT, MANAGER));
 
             MockHttpServletResponse importAnswer = imported.get(10, TimeUnit.SECONDS);
@@ -57,7 +62,7 @@ class SellerWriteTimeoutIT extends SellerApplicationIT {
             assertThat((String) JsonPath.read(importAnswer.getContentAsString(), "$.status")).isEqualTo("FAILED");
             assertThat((String) JsonPath.read(importAnswer.getContentAsString(), "$.errorMessage"))
                     .isEqualTo(Constants.ERROR_MSG_IMPORT_FAILED);
-            for (Future<MockHttpServletResponse> write : java.util.List.of(update, removeProducts)) {
+            for (Future<MockHttpServletResponse> write : java.util.List.of(update, removeProducts, register)) {
                 MockHttpServletResponse answer = write.get(20, TimeUnit.SECONDS);
                 assertThat(answer.getStatus()).as(answer.getContentAsString()).isEqualTo(500);
             }
