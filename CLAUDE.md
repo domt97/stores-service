@@ -16,7 +16,7 @@ Stores (config, address, business hours, availability windows), the store's **ow
 `MerchantMemberChanged`. Postgres DB `store`, schema `store` (owns `merchants`); files in S3. Port **8048**; actuator on the management port **9048**.
 
 ### Members and access (ADR 0008)
-- **Spring Security** through oms-core 1.3.0 (`infrastructure/security/SecurityConfig`, `oms.security` in
+- **Spring Security** through oms-core 1.3.x (`infrastructure/security/SecurityConfig`, `oms.security` in
   `application.yaml`): `/v1` **ENFORCE** (401 without a token) except three anonymous storefront reads: `GET` store detail,
   product search and product detail (`anonymous-paths`; the same ones oms-gateway opens, so change both together). Their
   use cases check no membership, and store detail never returns `ownerId` (`GetStoreService`). `/internal`:
@@ -43,6 +43,14 @@ Stores (config, address, business hours, availability windows), the store's **ow
 - **Registration** requires a signed-in user, who becomes the OWNER (v0); its snapshot is published in the registration's
   transaction. At most one ACTIVE OWNER per merchant is a constraint (`uk_merchant_members_one_owner`, partial unique
   index); a merchant registered before sign-in was required has none until the admin assigns one.
+- **At most 5 registered merchants per account** (BR-MER-11, `Merchant.MAX_REGISTERED_PER_USER`), for the life of the
+  account: `merchant_registration_counters` (V15), counted in the registration's transaction
+  (`MerchantRegistrationCounterRepository.countOne`, one conditional statement and the transaction's first write), so a
+  registration that fails uses no place. A transfer or an admin assignment never changes a counter. Order: 401 → 400 →
+  code taken 409 `MERCHANT_CODE_TAKEN` → limit 409 `MERCHANT_LIMIT_REACHED`; the code comes first, so a repeat after a
+  lost answer never reads as the limit once the first has committed. V15 counted the merchants of before: each for the
+  user of its first member row, if that row was created within a minute of the merchant. A registration that waits 10 s
+  for another one of the same account is a 500 with nothing written.
 - **Admin** (`AdminMemberController`): `POST /v1/store/admin/merchants/{m}/owner {userId}` assigns or transfers the
   OWNER (old OWNER REMOVED **first**, then the target promoted or inserted; the target already OWNER → 200, nothing
   written); `POST /v1/store/admin/merchant-members/republish {merchantId?, after?}` re-sends snapshots (version + 1, at
@@ -86,7 +94,7 @@ Stores (config, address, business hours, availability windows), the store's **ow
 - **Error codes** (API: renaming one is BREAKING): 409 `OWNER_CONFLICT` (the target's row was written meanwhile), 409
   `INVITATION_USED` (an accepted invitation: revoke, or accept again), 409 `INVITATION_INVALID` (U12 at accept), 409
   `ALREADY_MEMBER` (accept by an active member), 409 `MEMBER_CHANGED` (an edit carried a version the member no longer
-  has: reload), 503 `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait
+  has: reload), 409 `MERCHANT_CODE_TAKEN` and `MERCHANT_LIMIT_REACHED` (registration), 503 `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait
   ran out, or a seller write waited 2 s for the acting member's row; nothing written). An invalid user id or request shape is a 400 that never echoes it. The member 404s ("Merchant / Store /
   Invitation / Member not found", `MemberAccessNotFoundException`) and the invitation 409s log at INFO without a stack trace.
 - **Event** `MerchantMemberChanged` (`OutboxEventHelper.createMerchantMemberChangedOutboxEvent`, key = memberId): the
@@ -108,6 +116,7 @@ Stores (config, address, business hours, availability windows), the store's **ow
   | `store.security.denied{reason}` | the security chains: MISSING_TOKEN, INVALID_TOKEN, FORBIDDEN (admin paths, a service not named for `/internal`), KEYS_UNAVAILABLE |
   | `store.access.denied{reason}` | the access checks (`StoreExceptionHandler`): NOT_FOUND (not a member, store not held, wrong member or invitation id), FORBIDDEN (role or action not allowed) |
   | `store.member.busy` | 503 `MEMBER_BUSY`: a lock wait, deadlock or deadline of a member write, or a seller write's wait for the acting member's row; not the admin republish, which answers a busy member with 200 |
+  | `store.merchant.limit_reached` | 409 `MERCHANT_LIMIT_REACHED`: a registration beyond the account's 5 |
   | `security.jwks.fetch.failures` | gauge: failed fetches of the signing keys in a row |
 
 - **Not counted:** an OWNER naming another merchant's store on a store, catalog, collection or import endpoint. The guard
@@ -162,7 +171,7 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
 4. **Event?** If other contexts must know: build with `OutboxEventHelper`, save with `OutboxEventRepository` **in the same transaction**. Never use a Kafka client. Topic = `eventType` (PascalCase, unique across OMS). Add the JSON Schema + row to `oms-workspace/architecture/`.
 5. **REST**: controller under `/v1/store/merchants/{merchantId}/stores/...`, request DTO with Jakarta validation, `@CurrentUser UserId actor` as the first parameter and set on the command, map Request → Cmd and Dto → Response in `infrastructure/rest/mapper`.
 6. **Errors**: domain exception → handler in `StoreExceptionHandler` (extends `oms-core` `GlobalExceptionHandler`); messages in `common/constants/Constants`.
-7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V14`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `store.debezium_heartbeat`
+7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V15`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `merchant_registration_counters` is keyed by `user_id` (it counts per account, not per merchant). Exception: `store.debezium_heartbeat`
    belongs to the connector setup (`development` repo `sql/store-outbox-cdc.sql`), has no `merchant_id` and is not managed by
    Flyway today — do not add a migration for it while that script creates it (open question 55 in oms-workspace).
 8. **Tests** (mirror the package): domain model test, service test, controller test, adapter test. A seller endpoint also goes into `SellerUseCaseAccessTest`, `SellerSecuritySliceTest`, the table of `EndpointAccessMatrixIT` and the lists of `SellerApplicationIT` (the last two fail when a handler is missing).
@@ -181,7 +190,8 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
 - **Integration** (`./gradlew integrationTest`, Docker; CI job `Integration tests`): Testcontainers `postgres:16-alpine`
   (`wal_level=logical`), Flyway into schema `store`, the JPA slice with the persistence adapters and the member services
   (`support/PostgresIT`); the outbox is always empty, so `support/WalSlot` reads what Debezium would publish. `MemberSqlIT`
-  (V12 constraints by name), `MerchantRegistrationIT` (merchant + OWNER + event in one commit), `OwnerTransferIT` (order,
+  (V12 constraints by name), `MerchantRegistrationIT` (merchant + OWNER + event in one commit), `MerchantLimitIT` (the 5 per account, what gives a
+  place back, two registrations at once), `FlywayV15MigrationIT` (V15's count on a scratch schema stopped at V14), `OwnerTransferIT` (order,
   races, a held row → `MEMBER_BUSY`, a member insert never waits on the transfer's merchant lock, the target inserted
   meanwhile → 409), `RepublishIT`, `InvitationSqlIT` (V13 by name), `InvitationWriteIT`, `InvitationListIT` (U15
   filter, keyset, query plans), `InvitationConcurrencyIT`, `InvitationAcceptIT` (every accept case, the snapshot's
@@ -196,7 +206,7 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   `SellerApplicationIT` (full application, S3 mocked, every seller endpoint as a request that would succeed):
   `SellerAccessIT` (each endpoint by each role: the answer, no table changed, nothing published), `SellerWriteRaceIT`
   (every write waits for the acting member's row, and each 503 is counted; removal, edit and transfer in both orders; the lock timeout is put
-  back), `SellerWriteTimeoutIT` (the transaction deadlines).
+  back), `SellerWriteTimeoutIT` (the transaction deadlines, a registration's included).
   `ManagementPortIT` (real servers on two random ports: what each port answers).
 
 ## Git workflow
@@ -261,7 +271,7 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
 - **The invitation code is a bearer secret**: only its SHA-256 (of the 43-character string) is stored; it travels only in
   a POST body or the 201; never in a path, query, log line or exception; the request, command and result objects redact
   `toString` (Spring MVC logs them at DEBUG). Its shape is checked by `InvitationCode.parse` only, never Bean Validation
-  (a failed `@Valid` logs the rejected value). A malformed body is quoted in Jackson's parse error ("Unrecognized token
+  (Spring logs a failed `@Valid` with the rejected value at DEBUG; oms-core 1.3.1 no longer does). A malformed body is quoted in Jackson's parse error ("Unrecognized token
   '…'"), which `HandlerMethod` and `ExceptionHandlerExceptionResolver` log at DEBUG: `application.yaml` keeps both at INFO,
   also when `org.springframework.web` is at DEBUG. Never lower them (`EndpointAccessMatrixIT` sends an unquoted code).
 - **Transfer, edit and remove never lock an invitation**: accept and revoke lock the invitation before any member row,

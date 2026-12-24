@@ -91,7 +91,7 @@ public abstract class PostgresIT {
 
     @BeforeEach
     void truncate() {
-        jdbc.execute("TRUNCATE TABLE merchant_invitation_stores, merchant_invitations, merchant_member_stores, merchant_members, outbox_events, product_collections, "
+        jdbc.execute("TRUNCATE TABLE merchant_registration_counters, merchant_invitation_stores, merchant_invitations, merchant_member_stores, merchant_members, outbox_events, product_collections, "
                 + "store_collections, product_images, product_skus, store_products, store_availability, "
                 + "store_business_hours, store_configs, store_addresses, stores, merchants");
     }

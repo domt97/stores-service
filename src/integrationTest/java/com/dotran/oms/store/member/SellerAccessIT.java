@@ -144,7 +144,8 @@ class SellerAccessIT extends SellerApplicationIT {
     /** Every refusal counter by {@code name{reason}}. The registry lives as long as the shared context: compare. */
     private Map<String, Double> counters() {
         Map<String, Double> counts = new TreeMap<>();
-        for (String name : List.of("store.security.denied", "store.access.denied", "store.member.busy")) {
+        for (String name : List.of("store.security.denied", "store.access.denied", "store.member.busy",
+                "store.merchant.limit_reached")) {
             registry.get(name).counters().forEach(c -> counts.put(name + c.getId().getTags(), c.count()));
         }
         return counts;
@@ -196,5 +197,21 @@ class SellerAccessIT extends SellerApplicationIT {
 
         String id = JsonPath.read(ok("kc-new", HttpMethod.POST, "/v1/store/merchants", body), "$.id");
         ok("kc-new", HttpMethod.POST, "/v1/store/merchants/" + id + "/stores", store("C1", null));
+    }
+
+    @Test
+    @DisplayName("registration by an account with 5 merchants: 409 MERCHANT_LIMIT_REACHED, counted, nothing stored")
+    void registrationBeyondTheLimit() throws Throwable {
+        jdbc.update("INSERT INTO merchant_registration_counters (user_id, registered) VALUES ('kc-new', 5)");
+        String body = "{\"code\": \"COFFEE\", \"name\": \"Coffee\"}";
+        Map<String, String> before = content();
+
+        countsOnly("store.merchant.limit_reached[]", 409, () -> perform("kc-new", HttpMethod.POST, "/v1/store/merchants", body));
+
+        MockHttpServletResponse answer = perform("kc-new", HttpMethod.POST, "/v1/store/merchants", body);
+        assertThat((String) JsonPath.read(answer.getContentAsString(), "$.code")).isEqualTo("MERCHANT_LIMIT_REACHED");
+        assertThat((String) JsonPath.read(answer.getContentAsString(), "$.error"))
+                .isEqualTo("You can register at most 5 merchants");
+        assertThat(content()).isEqualTo(before);
     }
 }
