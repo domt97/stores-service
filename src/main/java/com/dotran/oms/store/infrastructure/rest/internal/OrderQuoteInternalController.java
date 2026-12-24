@@ -20,10 +20,12 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * Internal endpoints for other services (ADR 0007): not in the public OpenAPI, not proxied by oms-web. No
- * authentication exists yet: reachable only inside the network. {@code POST} because of the SKU list; read-only.
- * Answers: 200; 400 (no list, more than 100 codes, a path id that is not a UUID); 404 merchant, or store not of this
- * merchant (final for the caller).
+ * Internal endpoints for other services (ADR 0007): not in the public OpenAPI, not routed by oms-gateway. The
+ * caller needs a service token of a client in {@code app.security.internal-clients} ({@code InternalClientRule}).
+ * {@code POST} because of the SKU list; read-only.
+ * Answers: 200; 400 (no list, more than 100 codes, a path id that is not a UUID); 401 (no valid service token); 403 (a
+ * client that is not named); 404 merchant, or store not of this merchant (final for the caller); 503
+ * {@code AUTH_UNAVAILABLE} (no signing key loaded).
  */
 @Hidden
 @WebAdapter

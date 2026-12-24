@@ -19,7 +19,9 @@ Stores (config, address, business hours, availability windows), the store's **ow
 - **Spring Security** through oms-core 1.3.0 (`infrastructure/security/SecurityConfig`, `oms.security` in
   `application.yaml`): `/v1` **ENFORCE** (401 without a token) except three anonymous storefront reads: `GET` store detail,
   product search and product detail (`anonymous-paths`; the same ones oms-gateway opens, so change both together). Their
-  use cases check no membership, and store detail never returns `ownerId` (`GetStoreService`). `/internal` OPEN;
+  use cases check no membership, and store detail never returns `ownerId` (`GetStoreService`). `/internal`:
+  `internal-mode: ENFORCE`, a service token (audience `oms-internal`) whose `azp` is in `app.security.internal-clients` (`order-service`, `ops`; `InternalClientRule`), else
+  401, or 403 for another client; a new caller must be added to that list first;
   `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
   denied (Swagger only with `oms.security.public-docs`, localdev; actuator only on the management port). `@CurrentUser
   UserId` in controllers.
@@ -103,7 +105,7 @@ Stores (config, address, business hours, availability windows), the store's **ow
 
   | Metric | Counts |
   |---|---|
-  | `store.security.denied{reason}` | the security chains: MISSING_TOKEN, INVALID_TOKEN, FORBIDDEN (admin paths), KEYS_UNAVAILABLE |
+  | `store.security.denied{reason}` | the security chains: MISSING_TOKEN, INVALID_TOKEN, FORBIDDEN (admin paths, a service not named for `/internal`), KEYS_UNAVAILABLE |
   | `store.access.denied{reason}` | the access checks (`StoreExceptionHandler`): NOT_FOUND (not a member, store not held, wrong member or invitation id), FORBIDDEN (role or action not allowed) |
   | `store.member.busy` | 503 `MEMBER_BUSY`: a lock wait, deadlock or deadline of a member write, or a seller write's wait for the acting member's row; not the admin republish, which answers a busy member with 200 |
   | `security.jwks.fetch.failures` | gauge: failed fetches of the signing keys in a row |
@@ -241,8 +243,11 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   `SpringDataStoreAvailabilityRepository.findActiveCovering` only (an `Instant` bound like the writes; never add a second
   time filter on read-back values). SKUs: 0..100 codes (400 above or for no list), de-duplicated in request order, matched
   exactly; unknown, removed, null, blank, > 100-character or NUL-containing codes → `found = false` (never a 400 for the whole store),
-  read with one JPQL projection (`findSkuQuoteRows`, no aggregate loaded). No authentication exists for `/internal/**`
-  yet: reachable only inside the network. "Now" comes from the `Clock` bean (`ClockConfig`).
+  read with one JPQL projection (`findSkuQuoteRows`, no aggregate loaded). Only
+  the clients in `app.security.internal-clients` may call it. "Now" comes from the `Clock` bean (`ClockConfig`).
+- **`OMS_SECURITY_INTERNALMODE=OPEN` is an emergency switch with limits**: calls to `/internal` without a token pass again (a
+  WARN at startup), but a token that is sent is still checked. It helps with a wrong client list; not with a wrong issuer
+  or audience, nor with keys that cannot be loaded (then order-service must also stop sending its token: revert that change).
 - **Member lock order** (every member write): the merchant row, then member rows one statement each in ascending
   lowercase-UUID-string order (`MemberLocks`; `UUID.compareTo` is not Postgres's order), targets `FOR NO KEY UPDATE`,
   the acting member `FOR SHARE` (`lockShared`: invite, revoke, accept's creator, edit and remove; it conflicts with a

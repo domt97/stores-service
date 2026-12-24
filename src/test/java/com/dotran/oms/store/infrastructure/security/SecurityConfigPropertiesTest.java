@@ -6,12 +6,19 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
+
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 /**
  * The committed security settings (application.yaml), checked in {@code ./gradlew test} because the integration job is
- * not a required check: a typo here could open the admin paths. /v1 ENFORCE, /internal OPEN until the services authenticate to each other.
+ * not a required check: a typo here could open the admin paths. /v1 and
+ * /internal ENFORCE.
  */
 @DisplayName("oms.security in application.yaml")
 class SecurityConfigPropertiesTest {
@@ -37,7 +44,7 @@ class SecurityConfigPropertiesTest {
         assertThat(p.getAnonymousPaths()).containsExactlyInAnyOrder(
                 "GET /v1/store/merchants/*/stores/*", "GET /v1/store/merchants/*/stores/*/products/search",
                 "GET /v1/store/merchants/*/stores/*/products/*");
-        assertThat(p.getInternalMode()).isEqualTo(OmsSecurityProperties.InternalMode.OPEN);
+        assertThat(p.getInternalMode()).isEqualTo(OmsSecurityProperties.InternalMode.ENFORCE);
         assertThat(p.getAuthenticatedPaths()).containsExactlyInAnyOrder(
                 "/v1/store/me/**", "GET /v1/store/merchants/*/stores", "/v1/store/merchants/*/invitations/**",
                 "/v1/store/merchants/*/members/**",
@@ -61,5 +68,31 @@ class SecurityConfigPropertiesTest {
         assertThat(p.getJwkSetUri()).isEqualTo("http://localhost:8180/realms/oms/protocol/openid-connect/certs");
         assertThat(p.isPublicDocs()).isTrue();
         p.validate();
+    }
+
+    @Test
+    @DisplayName("who may call /internal: order-service, ops")
+    void internalClients() {
+        runner.run(context -> assertThat(Binder.get(context.getEnvironment()).bind("app.security",
+                SecurityConfig.InternalAccess.class).get().getInternalClients()).containsExactly("order-service", "ops"));
+    }
+
+    @Test
+    @DisplayName("the emergency switch: the environment variable OMS_SECURITY_INTERNALMODE turns the check off")
+    void emergencySwitch() {
+        runner.withInitializer(context -> context.getEnvironment().getPropertySources().addFirst(
+                new SystemEnvironmentPropertySource("test-" + StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                        Map.of("OMS_SECURITY_INTERNALMODE", "OPEN")))).run(context -> assertThat(
+                Binder.get(context.getEnvironment()).bind("oms.security.internal-mode",
+                        OmsSecurityProperties.InternalMode.class).get()).isEqualTo(OmsSecurityProperties.InternalMode.OPEN));
+    }
+
+    @Test
+    @DisplayName("no client, or a blank one, stops the startup")
+    void clientListRequired() {
+        for (List<String> clients : List.of(List.<String>of(), List.of("ops", " "))) {
+            assertThatIllegalStateException().isThrownBy(() -> new InternalClientRule(clients))
+                    .withMessageContaining("app.security.internal-clients");
+        }
     }
 }
