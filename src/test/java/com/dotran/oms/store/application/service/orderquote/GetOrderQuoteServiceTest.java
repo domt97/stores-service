@@ -2,6 +2,7 @@ package com.dotran.oms.store.application.service.orderquote;
 
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.domain.id.SKU;
+import com.dotran.oms.store.application.config.OrderQuoteLimits;
 import com.dotran.oms.store.common.id.StoreAvailabilityId;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.exception.NotFoundException;
@@ -31,10 +32,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -45,6 +49,9 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -52,6 +59,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -67,14 +75,23 @@ class GetOrderQuoteServiceTest {
     @Mock private StoreAvailabilityRepository storeAvailabilityRepository;
     @Mock private StoreProductRepository storeProductRepository;
 
+    @Mock private PlatformTransactionManager transactions;
+
     private GetOrderQuoteService service;
     private final MerchantId merchantId = MerchantId.newMerchantId();
     private final StoreId storeId = StoreId.newStoreId();
 
     @BeforeEach
     void setUp() {
-        service = new GetOrderQuoteService(merchantRepository, storeRepository, storeAvailabilityRepository,
-                storeProductRepository, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = service(2, Duration.ofMillis(400));
+    }
+
+    private GetOrderQuoteService service(int permits, Duration wait) {
+        OrderQuoteLimits limits = new OrderQuoteLimits();
+        limits.setPermits(permits);
+        limits.setPermitWait(wait);
+        return new GetOrderQuoteService(merchantRepository, storeRepository, storeAvailabilityRepository,
+                storeProductRepository, Clock.fixed(NOW, ZoneOffset.UTC), transactions, limits);
     }
 
     private Merchant merchant(MerchantStatus status) {
@@ -222,5 +239,40 @@ class GetOrderQuoteServiceTest {
         assertThat(service.get(cmd("", "X".repeat(101), null)).skus()).extracting(OrderQuoteDto.SkuQuote::found)
                 .containsExactly(false, false, false);
         verify(storeProductRepository, never()).findSkuQuoteRows(any(), any());
+    }
+
+    @Test
+    @DisplayName("one read-only transaction of 2 s")
+    void transaction() {
+        givenMerchantAndStore(MerchantStatus.ACTIVE);
+
+        service.get(cmd());
+
+        ArgumentCaptor<TransactionDefinition> definition = ArgumentCaptor.forClass(TransactionDefinition.class);
+        verify(transactions, times(1)).getTransaction(definition.capture());
+        assertThat(definition.getValue().isReadOnly()).isTrue();
+        assertThat(definition.getValue().getTimeout()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("no free permit: busy after the wait and before any transaction; the permit comes back, also after a 404")
+    void busy() throws Exception {
+        CountDownLatch reading = new CountDownLatch(1);
+        CountDownLatch go = new CountDownLatch(1);
+        when(merchantRepository.findById(eq(merchantId))).thenAnswer(i -> {
+            reading.countDown();
+            assertThat(go.await(10, TimeUnit.SECONDS)).isTrue();
+            return Optional.empty();
+        });
+        service = service(1, Duration.ofMillis(50));
+        CompletableFuture<OrderQuoteDto> first = CompletableFuture.supplyAsync(() -> service.get(cmd()));
+        assertThat(reading.await(10, TimeUnit.SECONDS)).isTrue();
+
+        assertThatThrownBy(() -> service.get(cmd())).isInstanceOf(OrderQuoteBusyException.class);
+        verify(transactions, times(1)).getTransaction(any());
+
+        go.countDown();
+        assertThatThrownBy(() -> first.get(10, TimeUnit.SECONDS)).hasCauseInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> service.get(cmd())).isInstanceOf(NotFoundException.class);
     }
 }

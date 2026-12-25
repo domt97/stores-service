@@ -11,6 +11,8 @@ import com.dotran.oms.store.domain.exception.MerchantCodeAlreadyExistsException;
 import com.dotran.oms.store.domain.exception.MerchantLimitReachedException;
 import com.dotran.oms.store.application.impex.product.ImportBusyException;
 import com.dotran.oms.store.application.impex.product.StoreImportRunningException;
+import com.dotran.oms.store.application.service.cartitems.CartItemsBusyException;
+import com.dotran.oms.store.application.service.orderquote.OrderQuoteBusyException;
 import com.dotran.oms.store.domain.exception.StoreAlreadyClosedException;
 import com.dotran.oms.store.domain.exception.ProductVersionConflictException;
 import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
@@ -172,6 +174,22 @@ class StoreExceptionHandlerTest {
         assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("10");
         assertThat(response.getBody().getError()).isEqualTo("The server is busy with other imports; try again in 10 seconds");
         assertThat(response.getBody().getStatus()).isEqualTo(503);
+    }
+
+    @Test
+    @DisplayName("a refused order quote and a refused cart read are 503 and count once, each on its own counter")
+    void internalReadsRefused() {
+        assertThat(handler.orderQuoteBusy(new OrderQuoteBusyException(), request).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(internalReads()).containsExactly(1.0, 0.0);
+
+        assertThat(handler.cartItemsBusy(new CartItemsBusyException(), request).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(internalReads()).containsExactly(1.0, 1.0);
+    }
+
+    /** {@code order quotes, cart reads} refused so far. */
+    private List<Double> internalReads() {
+        return List.of(registry.get("store.order_quote.refused").counter().count(),
+                registry.get("store.cart_items.refused").counter().count());
     }
 
     @Test

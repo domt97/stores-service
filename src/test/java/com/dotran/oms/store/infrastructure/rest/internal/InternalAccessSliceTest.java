@@ -5,6 +5,7 @@ import com.dotran.oms.core.logging.MdcProperties;
 import com.dotran.oms.core.rest.logging.RequestLoggingProperties;
 import com.dotran.oms.store.application.dto.cartitems.CartItemsDto;
 import com.dotran.oms.store.application.service.cartitems.CartItemsBusyException;
+import com.dotran.oms.store.application.service.orderquote.OrderQuoteBusyException;
 import com.dotran.oms.store.application.usecase.cartitems.GetCartItemsUseCase;
 import com.dotran.oms.store.application.usecase.orderquote.GetOrderQuoteUseCase;
 import com.dotran.oms.store.infrastructure.rest.mapper.CartItemsRestMapper;
@@ -31,6 +32,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -172,6 +174,14 @@ class InternalAccessSliceTest {
         when(cartItems.get(any())).thenThrow(new CartItemsBusyException());
         mvc.perform(cartItems().with(token("cart-service"))).andExpect(status().isServiceUnavailable())
                 .andExpect(header().string("Retry-After", "1")).andExpect(jsonPath("$.code").value("CART_ITEMS_BUSY"));
+    }
+
+    @Test
+    @DisplayName("order-quote without a free permit: 503 ORDER_QUOTE_BUSY with Retry-After")
+    void quoteBusy() throws Exception {
+        doThrow(new OrderQuoteBusyException()).when(quote).get(any());
+        mvc.perform(orderQuote().with(token("order-service"))).andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "1")).andExpect(jsonPath("$.code").value("ORDER_QUOTE_BUSY"));
     }
 
     @Nested

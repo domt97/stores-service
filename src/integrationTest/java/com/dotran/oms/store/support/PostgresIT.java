@@ -4,6 +4,7 @@ import com.dotran.oms.core.logging.MdcProperties;
 import com.dotran.oms.core.logging.MdcPropagation;
 import com.dotran.oms.store.application.config.CartItemsLimits;
 import com.dotran.oms.store.application.config.ClockConfig;
+import com.dotran.oms.store.application.config.OrderQuoteLimits;
 import com.dotran.oms.store.application.event.OutboxEventHelper;
 import com.dotran.oms.store.application.service.member.AssignMerchantOwnerService;
 import com.dotran.oms.store.application.service.member.ListMemberStoresService;
@@ -153,7 +154,7 @@ public abstract class PostgresIT {
             "com.dotran.oms.store.common.mapper",
             "com.dotran.oms.core.mapper"
     })
-    @Import({ClockConfig.class, CartItemsLimits.class,
+    @Import({ClockConfig.class, CartItemsLimits.class, OrderQuoteLimits.class,
             com.dotran.oms.store.application.service.cartitems.GetCartItemsService.class,
             com.dotran.oms.store.application.service.orderquote.GetOrderQuoteService.class, OutboxEventHelper.class, MdcProperties.class, MdcPropagation.class,
             CreateMerchantService.class, AssignMerchantOwnerService.class, RepublishMemberSnapshotsService.class,

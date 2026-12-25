@@ -15,8 +15,8 @@ import java.time.Duration;
 
 /**
  * How many cart reads one instance runs at once (ADR 0011), so that shoppers' page views hold only a part of the database
- * connections and leave the rest to the sellers and the order quote. The pool has 10 connections and the Excel import may
- * hold 4 of them ({@link ProductImportLimits}): with 4 cart reads 2 stay free. Estimates, to be measured (open question 92).
+ * connections. The pool has 12: with 4 cart reads, 4 Excel imports ({@link ProductImportLimits}) and 2 order quotes
+ * ({@link OrderQuoteLimits}) at once, 2 stay free for the sellers and the health check. Estimates, to be measured (open question 92).
  */
 @Configuration(proxyBeanMethods = false)
 @ConfigurationProperties(prefix = "app.cart-items")
