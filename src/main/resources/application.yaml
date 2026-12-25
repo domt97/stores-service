@@ -52,7 +52,7 @@ aws:
 
 oms:
   # Access tokens (ADR 0008, oms-core OmsSecurity; SecurityConfig). /v1 needs a user token except the
-  # anonymous-paths; /internal needs a service token (audience oms-internal) of one of app.security.internal-clients.
+  # anonymous-paths; /internal needs a service token (audience oms-internal) of a client named for the path in app.security.internal-access.
   security:
     # No defaults: a missing setting fails the startup (localdev sets the local Keycloak in application-localdev.yaml).
     issuer-uri: ${OMS_SECURITY_ISSUER_URI}
@@ -84,16 +84,23 @@ oms:
 
 app:
   security:
-    # Who may call /internal (the token's azp): order-service (order-quote) and ops (support). A new caller must be added here first.
-    internal-clients:
-      - order-service
-      - ops
+    # Who may call which /internal path (the token's azp); * is one path segment. A path without an entry is refused, so
+    # a new endpoint or caller must be added here first. An override replaces the whole list: repeat every entry.
+    internal-access:
+      - path: POST /internal/v1/store/merchants/*/stores/*/order-quote
+        clients: [order-service, ops]
+      - path: POST /internal/v1/store/cart-items
+        clients: [cart-service]
   logging:
     mdc:
       fields:
         # The member path id of the member endpoints; never configure userId (oms-core sets it from the token).
         memberId: { format: uuid, sources: [path] }
         invitationId: { format: uuid, sources: [path] }
+  # Cart reads at once per instance (CartItemsLimits; at most 4) and how long one more waits before its 503.
+  cart-items:
+    permits: ${CART_ITEMS_PERMITS:4}
+    permit-wait: ${CART_ITEMS_PERMIT_WAIT:200ms}
   # Excel product import limits (BR-CAT-13); see ProductImportLimits for the meaning of each value.
   import:
     max-bytes: ${IMPORT_MAX_BYTES:5242880}
@@ -110,6 +117,7 @@ app:
     max-zip-entry-bytes: 16777216
     min-inflate-ratio: 0.01
     permits: ${IMPORT_PERMITS:0}            # 0 = from the heap: one slot per heap-per-import-bytes, one kept free
+    # An import holds a database connection (pool of 10): more than 4 leaves too few beside the cart reads (cart-items).
     max-permits: ${IMPORT_MAX_PERMITS:4}
     max-waiting: 20
     heap-per-import-bytes: 134217728

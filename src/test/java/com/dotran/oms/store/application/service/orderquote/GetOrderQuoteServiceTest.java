@@ -219,8 +219,8 @@ class GetOrderQuoteServiceTest {
     void onlyImpossibleCodes() {
         givenMerchantAndStore(MerchantStatus.ACTIVE);
 
-        assertThat(service.get(cmd("", "X".repeat(101))).skus()).extracting(OrderQuoteDto.SkuQuote::found)
-                .containsExactly(false, false);
+        assertThat(service.get(cmd("", "X".repeat(101), null)).skus()).extracting(OrderQuoteDto.SkuQuote::found)
+                .containsExactly(false, false, false);
         verify(storeProductRepository, never()).findSkuQuoteRows(any(), any());
     }
 }

@@ -4,6 +4,7 @@ import com.dotran.oms.core.annotation.PersistenceAdapter;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.exception.NotFoundException;
+import com.dotran.oms.store.application.dto.cartitems.StoreKey;
 import com.dotran.oms.store.application.repository.StoreRepository;
 import com.dotran.oms.store.domain.model.Store;
 import com.dotran.oms.store.infrastructure.mapper.StorePersistenceMapper;
@@ -12,7 +13,11 @@ import com.dotran.oms.store.infrastructure.persistence.jpa.SpringDataStoreReposi
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @PersistenceAdapter
 @RequiredArgsConstructor
@@ -51,6 +56,20 @@ public class StorePersistenceAdapter implements StoreRepository {
     public Optional<Store> findByMerchantIdAndStoreId(MerchantId merchantId, StoreId storeId) {
         return springDataStoreRepository.findByMerchantIdAndId(merchantId.getValue(), storeId.getValue())
                 .map(storePersistenceMapper::fromEntityToStore);
+    }
+
+    @Override
+    public List<Store> findAllByMerchantAndStore(Collection<StoreKey> keys) {
+        if (keys.isEmpty()) {
+            return List.of();
+        }
+        Set<StoreKey> pairs = Set.copyOf(keys);
+        return springDataStoreRepository.findByMerchantIdInAndIdIn(
+                        pairs.stream().map(k -> k.merchantId().getValue()).collect(Collectors.toSet()),
+                        pairs.stream().map(k -> k.storeId().getValue()).collect(Collectors.toSet())).stream()
+                .filter(e -> pairs.contains(new StoreKey(MerchantId.of(e.getMerchantId()), StoreId.of(e.getId()))))
+                .map(storePersistenceMapper::fromEntityToStore)
+                .toList();
     }
 
     @Override

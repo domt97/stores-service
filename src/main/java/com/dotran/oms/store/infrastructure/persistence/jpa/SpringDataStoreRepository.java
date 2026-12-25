@@ -8,6 +8,8 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -15,6 +17,10 @@ public interface SpringDataStoreRepository extends JpaRepository<StoreEntity, UU
 
     @EntityGraph(attributePaths = {"address", "config", "businessHours"})
     Optional<StoreEntity> findByMerchantIdAndId(UUID merchantId, UUID id);
+
+    /** Both lists narrow the read; the caller keeps the exact pairs. The graph avoids one query per store for each part. */
+    @EntityGraph(attributePaths = {"address", "config", "businessHours"})
+    List<StoreEntity> findByMerchantIdInAndIdIn(Collection<UUID> merchantIds, Collection<UUID> ids);
 
     @Modifying
     @Query("UPDATE StoreEntity s SET s.status = :status WHERE s.merchantId = :merchantId and s.id = :storeId")

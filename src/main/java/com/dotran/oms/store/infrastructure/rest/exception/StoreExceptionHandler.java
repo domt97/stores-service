@@ -2,6 +2,7 @@ package com.dotran.oms.store.infrastructure.rest.exception;
 
 import com.dotran.oms.store.application.impex.product.ImportBusyException;
 import com.dotran.oms.store.application.impex.product.StoreImportRunningException;
+import com.dotran.oms.store.application.service.cartitems.CartItemsBusyException;
 import com.dotran.oms.store.domain.exception.CollectionChangedConcurrentlyException;
 import com.dotran.oms.store.domain.exception.MemberAccessNotFoundException;
 import com.dotran.oms.store.domain.exception.MemberBusyException;
@@ -17,6 +18,7 @@ import com.dotran.oms.store.infrastructure.metrics.AccessRefusalMetrics;
 import com.dotran.oms.core.exception.ForbiddenException;
 import com.dotran.oms.core.rest.ErrorResponse;
 import com.dotran.oms.core.rest.GlobalExceptionHandler;
+import com.dotran.oms.store.infrastructure.metrics.InternalReadMetrics;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.http.HttpServletRequest;
@@ -44,9 +46,11 @@ import java.time.Instant;
 public class StoreExceptionHandler extends GlobalExceptionHandler {
 
     private final AccessRefusalMetrics refusals;
+    private final InternalReadMetrics internalReads;
 
     public StoreExceptionHandler(ObjectProvider<MeterRegistry> registries) {
         this.refusals = new AccessRefusalMetrics(registries.getIfAvailable(SimpleMeterRegistry::new));
+        this.internalReads = new InternalReadMetrics(registries);
     }
 
     @ExceptionHandler(value = {StoreNotFoundException.class})
@@ -119,6 +123,22 @@ public class StoreExceptionHandler extends GlobalExceptionHandler {
                 .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
                 .body(ErrorResponse.builder()
                         .error(ex.getMessage())
+                        .timestamp(Instant.now())
+                        .status(HttpStatus.SERVICE_UNAVAILABLE.value())
+                        .path(request.getRequestURI())
+                        .build());
+    }
+
+    /** Too many cart reads at once (ADR 0011): 503 {@code CART_ITEMS_BUSY} with {@code Retry-After}; counted, INFO. */
+    @ExceptionHandler(value = {CartItemsBusyException.class})
+    public ResponseEntity<ErrorResponse> cartItemsBusy(CartItemsBusyException ex, HttpServletRequest request) {
+        internalReads.cartItemsRefused();
+        log.info("Cart read refused: no permit");
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(CartItemsBusyException.RETRY_AFTER_SECONDS))
+                .body(ErrorResponse.builder()
+                        .error(ex.getMessage())
+                        .code(CartItemsBusyException.CODE)
                         .timestamp(Instant.now())
                         .status(HttpStatus.SERVICE_UNAVAILABLE.value())
                         .path(request.getRequestURI())

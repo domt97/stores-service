@@ -11,6 +11,7 @@ import com.dotran.oms.store.infrastructure.persistence.jpa.SpringDataStoreAvaila
 import lombok.RequiredArgsConstructor;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -31,7 +32,16 @@ public class StoreAvailabilityPersistenceAdapter implements StoreAvailabilityRep
 
     @Override
     public List<StoreAvailability> findActiveCovering(StoreId storeId, Instant now) {
-        return repository.findActiveCovering(storeId.getValue(), now).stream().map(mapper::fromEntityToDomain).toList();
+        return findAllActiveCovering(List.of(storeId), now);
+    }
+
+    @Override
+    public List<StoreAvailability> findAllActiveCovering(Collection<StoreId> storeIds, Instant now) {
+        if (storeIds.isEmpty()) {
+            return List.of();
+        }
+        return repository.findActiveCovering(storeIds.stream().map(StoreId::getValue).toList(), now).stream()
+                .map(mapper::fromEntityToDomain).toList();
     }
 
     @Override

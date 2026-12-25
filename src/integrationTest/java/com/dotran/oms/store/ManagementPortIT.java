@@ -80,6 +80,7 @@ class ManagementPortIT {
         assertThat(health.statusCode()).isEqualTo(200);
         assertThat(health.body()).isEqualTo("{\"status\":\"UP\"}");
         for (String metric : new String[]{"", "/store.security.denied", "/store.access.denied", "/store.member.busy",
+                "/store.cart_items.refused", "/store.schedule.unreadable",
                 "/security.jwks.fetch.failures"}) {
             assertThat(status(managementPort, "/actuator/metrics" + metric)).as(metric).isEqualTo(200);
         }

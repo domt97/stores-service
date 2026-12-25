@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * Only the services named in {@code app.security.internal-clients} may call {@code /internal} (ADR 0008): a valid
+ * Only the services named for a path in {@code app.security.internal-access} may call it (ADR 0008, ADR 0011): a valid
  * service token (audience {@code oms-internal}, checked by oms-core's decoder) whose {@code azp} is one of them. An
  * authorization rule, so another service is 403 FORBIDDEN (counted as a denial) and no token stays 401. The identity
  * provider sets {@code azp} to the client the token was issued to.
@@ -20,9 +20,11 @@ public class InternalClientRule implements AuthorizationManager<RequestAuthoriza
 
     private final Set<String> clients;
 
-    public InternalClientRule(List<String> clients) {
+    /** @param path the entry, for the message when its list is wrong */
+    public InternalClientRule(String path, List<String> clients) {
         if (clients == null || clients.isEmpty() || clients.stream().anyMatch(c -> c == null || c.isBlank())) {
-            throw new IllegalStateException("app.security.internal-clients must name at least one client and no blank one");
+            throw new IllegalStateException("app.security.internal-access: '" + path
+                    + "' must name at least one client and no blank one");
         }
         this.clients = Set.copyOf(clients);
     }
