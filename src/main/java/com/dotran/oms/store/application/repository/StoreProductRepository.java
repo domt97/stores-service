@@ -6,6 +6,8 @@ import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.page.DomainPageRequest;
 import com.dotran.oms.core.domain.page.PagedResult;
 import com.dotran.oms.core.valueobject.PriceRange;
+import com.dotran.oms.store.application.dto.cartitems.CartItemRow;
+import com.dotran.oms.store.application.dto.cartitems.StoreSku;
 import com.dotran.oms.store.common.id.StoreCollectionId;
 import com.dotran.oms.store.domain.model.ProductChangeSet;
 import com.dotran.oms.store.domain.model.StoreProduct;
@@ -51,6 +53,12 @@ public interface StoreProductRepository {
 
     /** The store's SKUs among {@code codes} that are not removed, with their product (order quote; one query). */
     List<SkuQuoteRow> findSkuQuoteRows(StoreId storeId, Collection<SKU> codes);
+
+    /**
+     * The SKUs among these exact pairs that are not removed, with their product and picture (cart items; one query). The
+     * caller has checked that the stores are the merchant's. Empty input → no query.
+     */
+    List<CartItemRow> findCartItemRows(List<StoreSku> skus);
 
     /** As {@link #findSkuCodesInStore}, but leaving out the product's own SKUs. */
     Set<SKU> findSkuCodesOfOtherProducts(StoreId storeId, ProductId productId, Collection<SKU> codes);

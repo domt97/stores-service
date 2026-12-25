@@ -14,6 +14,7 @@ import com.dotran.oms.store.domain.valueobject.OpenStatus;
 import com.dotran.oms.store.infrastructure.rest.dto.request.OrderQuoteRequest;
 import com.dotran.oms.store.infrastructure.rest.dto.response.OrderQuoteResponse;
 import com.dotran.oms.store.infrastructure.rest.mapper.OrderQuoteRestMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Hidden;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.web.bind.annotation.RequestMapping;
 
 import java.time.Instant;
@@ -53,7 +55,8 @@ class OrderQuoteInternalControllerTest {
     @Test
     @DisplayName("cmd carries merchant and store from the path and the SKU list; response is mapped")
     void delegatesAndMaps() {
-        var controller = new OrderQuoteInternalController(getOrderQuoteUseCase, new OrderQuoteRestMapper());
+        var controller = new OrderQuoteInternalController(getOrderQuoteUseCase, new OrderQuoteRestMapper(),
+                new StaticListableBeanFactory().getBeanProvider(MeterRegistry.class));
         UUID merchantId = UUID.randomUUID();
         UUID storeId = UUID.randomUUID();
         when(getOrderQuoteUseCase.get(any())).thenReturn(dto(Address.builder().city("HCM").build()));

@@ -1,9 +1,13 @@
 package com.dotran.oms.store.infrastructure.persistence;
 
+import com.dotran.oms.store.application.dto.cartitems.CartItemRow;
+import com.dotran.oms.store.application.dto.cartitems.StoreSku;
 import com.dotran.oms.store.application.dto.orderquote.SkuQuoteRow;
 import com.dotran.oms.core.annotation.PersistenceAdapter;
 import com.dotran.oms.core.domain.id.SKU;
 import com.dotran.oms.core.exception.NotFoundException;
+import com.dotran.oms.store.domain.enums.ProductSkuStatus;
+import com.dotran.oms.store.domain.enums.ProductStatus;
 import com.dotran.oms.store.domain.exception.ProductVersionConflictException;
 import com.dotran.oms.store.domain.exception.SkuCodeInUseException;
 import com.dotran.oms.store.domain.model.ProductChangeSet;
@@ -37,7 +41,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.sql.PreparedStatement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -60,8 +66,26 @@ public class StoreProductPersistenceAdapter implements StoreProductRepository {
     private static final String ID_FIELD = "id";
     private static final Set<String> SORTABLE_FIELDS = Set.of("createdAt", "updatedAt", "name", ID_FIELD);
 
+    /**
+     * Joins the exact (store, code) pairs, so a code sold by two stores of a cart never comes back for the wrong one
+     * (uk_product_skus_store_sku). The first image is the first in the order of {@code StoreProductEntity.images}
+     * (idx_product_images_product). Public for the query-plan test (CartItemsIT).
+     */
+    public static final String CART_ITEM_ROWS = """
+            SELECT s.store_id, s.sku, p.id AS product_id, p.name AS product_name, s.name AS sku_name,
+                   COALESCE(NULLIF(btrim(p.thumbnail_url), ''),
+                            (SELECT i.image_url FROM product_images i WHERE i.product_id = p.id
+                             ORDER BY i.display_order NULLS LAST, i.id LIMIT 1)) AS thumbnail_url,
+                   s.price, s.currency, s.status, p.status AS product_status
+            FROM unnest(CAST(? AS uuid[]), CAST(? AS text[])) AS r(store_id, sku)
+            JOIN product_skus s ON s.store_id = r.store_id AND s.sku = r.sku
+            JOIN store_products p ON p.id = s.product_id AND p.store_id = s.store_id
+            WHERE s.removed_at IS NULL
+            """;
+
     private final SpringDataStoreProductRepository repository;
     private final StoreProductPersistenceMapper mapper;
+    private final JdbcTemplate jdbc;
 
     @Override
     public StoreProduct create(StoreProduct storeProduct) {
@@ -206,6 +230,25 @@ public class StoreProductPersistenceAdapter implements StoreProductRepository {
             return List.of();
         }
         return repository.findSkuQuoteRows(storeId.getValue(), codes.stream().map(SKU::getValue).toList());
+    }
+
+    @Override
+    public List<CartItemRow> findCartItemRows(List<StoreSku> skus) {
+        if (skus.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.query(connection -> {
+            PreparedStatement statement = connection.prepareStatement(CART_ITEM_ROWS);
+            // Arrays made by the driver, never a joined "{…}" literal: a code may hold a comma, a quote, a brace or be NULL.
+            statement.setArray(1, connection.createArrayOf("uuid",
+                    skus.stream().map(s -> s.storeId().getValue()).toArray()));
+            statement.setArray(2, connection.createArrayOf("text",
+                    skus.stream().map(s -> s.sku().getValue()).toArray()));
+            return statement;
+        }, (rs, i) -> new CartItemRow(rs.getObject("store_id", UUID.class), rs.getString("sku"),
+                rs.getObject("product_id", UUID.class), rs.getString("product_name"), rs.getString("sku_name"),
+                rs.getString("thumbnail_url"), rs.getBigDecimal("price"), rs.getString("currency"),
+                ProductSkuStatus.valueOf(rs.getString("status")), ProductStatus.valueOf(rs.getString("product_status"))));
     }
 
     @Override

@@ -2,6 +2,7 @@ package com.dotran.oms.store.support;
 
 import com.dotran.oms.core.logging.MdcProperties;
 import com.dotran.oms.core.logging.MdcPropagation;
+import com.dotran.oms.store.application.config.CartItemsLimits;
 import com.dotran.oms.store.application.config.ClockConfig;
 import com.dotran.oms.store.application.event.OutboxEventHelper;
 import com.dotran.oms.store.application.service.member.AssignMerchantOwnerService;
@@ -55,7 +56,9 @@ public abstract class PostgresIT {
             .withUsername("postgres")
             .withPassword("postgres")
             // wal_level=logical: WalSlot reads the outbox inserts from the WAL, as Debezium would.
-            .withCommand("postgres", "-c", "fsync=off", "-c", "wal_level=logical");
+            .withCommand("postgres", "-c", "fsync=off", "-c", "wal_level=logical",
+                    // CartItemsIT counts the statements of one read
+                    "-c", "shared_preload_libraries=pg_stat_statements");
 
     static {
         POSTGRES.start(); // once per JVM; Testcontainers' Ryuk stops it
@@ -150,7 +153,9 @@ public abstract class PostgresIT {
             "com.dotran.oms.store.common.mapper",
             "com.dotran.oms.core.mapper"
     })
-    @Import({ClockConfig.class, OutboxEventHelper.class, MdcProperties.class, MdcPropagation.class,
+    @Import({ClockConfig.class, CartItemsLimits.class,
+            com.dotran.oms.store.application.service.cartitems.GetCartItemsService.class,
+            com.dotran.oms.store.application.service.orderquote.GetOrderQuoteService.class, OutboxEventHelper.class, MdcProperties.class, MdcPropagation.class,
             CreateMerchantService.class, AssignMerchantOwnerService.class, RepublishMemberSnapshotsService.class,
             ListMyMembershipsService.class, ListMemberStoresService.class,
             com.dotran.oms.store.application.service.invitation.InvitationCodeGenerator.class,

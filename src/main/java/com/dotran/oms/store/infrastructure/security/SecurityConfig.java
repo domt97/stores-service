@@ -7,8 +7,7 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
 import io.swagger.v3.oas.annotations.security.SecurityScheme;
-import lombok.Getter;
-import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -31,12 +30,13 @@ import java.util.List;
  * (application.yaml). Every {@code /v1} request needs a user token, except the {@code anonymous-paths}: the three reads the
  * storefront makes (BR-USR-05). What the user may do is decided per merchant and store by {@code SellerAccessGuard} and
  * {@code MerchantAccessPolicy}. {@code /internal} needs a service token of a client this service names
- * ({@link InternalClientRule}). The {@code /v1/store/admin/**} paths need the {@code platform-admin} role from an {@code oms-admin} token. Every other path
+ * for that path ({@link InternalAccess}); a path without an entry is refused. The {@code /v1/store/admin/**} paths need the {@code platform-admin} role from an {@code oms-admin} token. Every other path
  * is denied, except the actuator health and metrics on the management port ({@link ManagementPortRequestMatcher}; Spring
  * Boot applies this filter chain to the management context too) and the API docs with {@code public-docs} (localdev).
  * Denials are counted ({@code store.security.denied{reason}}), and so are failed key fetches
  * ({@code security.jwks.fetch.failures}), when a {@link MeterRegistry} exists (not in the {@code @WebMvcTest} slices).
  */
+@Slf4j
 @Configuration(proxyBeanMethods = false)
 @SecurityScheme(name = SecurityConfig.BEARER, type = SecuritySchemeType.HTTP, scheme = "bearer", bearerFormat = "JWT")
 public class SecurityConfig {
@@ -73,12 +73,27 @@ public class SecurityConfig {
     @Order(1)
     public SecurityFilterChain internalChain(HttpSecurity http, OmsSecurity security, OmsSecurityProperties props,
                                              InternalAccess access) throws Exception {
-        // OPEN (the emergency switch) lets calls without a token through, which this rule would refuse.
+        // OPEN (the emergency switch) lets calls without a token through, which these rules would refuse.
         if (props.getInternalMode() != OmsSecurityProperties.InternalMode.OPEN) {
-            InternalClientRule rule = new InternalClientRule(access.getInternalClients());
-            http.authorizeHttpRequests(rules -> rules.requestMatchers(AnyRequestMatcher.INSTANCE).access(rule));
+            List<InternalAccess.Rule> entries = access.rules();
+            http.authorizeHttpRequests(rules -> {
+                entries.forEach(e -> rules.requestMatchers(e.matcher()).access(e.clients()));
+                // oms-core's own last rule lets any valid service token through: a path without an entry ends here.
+                rules.requestMatchers(AnyRequestMatcher.INSTANCE).denyAll();
+            });
+        } else {
+            warnOfBrokenAccess(access);
         }
         return security.internalChain(http);
+    }
+
+    /** OPEN never refuses to start, but says what will stop the start once {@code /internal} is enforced again. */
+    private static void warnOfBrokenAccess(InternalAccess access) {
+        try {
+            access.rules();
+        } catch (RuntimeException e) {
+            log.warn("oms.security.internal-mode=OPEN: a start with ENFORCE would fail: {}", e.getMessage());
+        }
     }
 
     @Bean
@@ -95,13 +110,6 @@ public class SecurityConfig {
                 new OrRequestMatcher(AntPathRequestMatcher.antMatcher("/actuator/health/**"),
                         AntPathRequestMatcher.antMatcher("/actuator/metrics/**")));
         return security.otherChain(http, rules -> rules.requestMatchers(actuator).permitAll());
-    }
-
-    /** {@code app.security.internal-clients}: the services that may call {@code /internal}. */
-    @Getter
-    @Setter
-    public static class InternalAccess {
-        private List<String> internalClients = List.of();
     }
 
     /** Resolves {@code @CurrentUser UserId} parameters. Static: no cycle with the security beans. */

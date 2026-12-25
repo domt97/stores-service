@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.LinkedHashSet;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,9 +39,6 @@ import java.util.stream.Collectors;
 @Slf4j
 @RequiredArgsConstructor
 public class GetOrderQuoteService implements GetOrderQuoteUseCase {
-
-    /** {@code product_skus.sku} is VARCHAR(100): a longer code cannot exist. */
-    static final int MAX_SKU_LENGTH = 100;
 
     private final MerchantRepository merchantRepository;
     private final StoreRepository storeRepository;
@@ -64,11 +61,9 @@ public class GetOrderQuoteService implements GetOrderQuoteUseCase {
             log.warn("Store schedule cannot be read (time zone or business hours): storeId={}", store.getId().getValue());
         }
 
-        // Distinct codes in request order, matched exactly. A null, blank, too long or NUL-containing code cannot exist
-        // (Postgres text refuses NUL; other control characters can be stored by the SKU write paths): not queried.
-        Set<String> requested = new LinkedHashSet<>(cmd.skus() == null ? List.of() : cmd.skus());
-        List<SKU> lookup = requested.stream().filter(GetOrderQuoteService::canExist).map(SKU::of).toList();
-        Map<String, SkuQuoteRow> rows = lookup.isEmpty() ? Map.of()
+        Set<String> requested = SkuCodes.distinct(cmd.skus());
+        List<SKU> lookup = SkuCodes.existable(requested);
+        Map<String, SkuQuoteRow> rows = lookup.isEmpty() ? Collections.emptyMap() // not Map.of(): it throws on a null code
                 : storeProductRepository.findSkuQuoteRows(store.getId(), lookup).stream()
                         .collect(Collectors.toMap(SkuQuoteRow::sku, Function.identity(), (a, b) -> a));
         List<OrderQuoteDto.SkuQuote> skus = requested.stream()
@@ -95,10 +90,5 @@ public class GetOrderQuoteService implements GetOrderQuoteUseCase {
                 .openStatus(openStatus)
                 .skus(skus)
                 .build();
-    }
-
-    private static boolean canExist(String code) {
-        return code != null && !code.isBlank() && code.length() <= MAX_SKU_LENGTH
-                && code.indexOf('\u0000') < 0;
     }
 }

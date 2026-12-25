@@ -2,8 +2,11 @@ package com.dotran.oms.store.application.repository;
 
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
+import com.dotran.oms.store.application.dto.cartitems.StoreKey;
 import com.dotran.oms.store.domain.model.Store;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface StoreRepository {
@@ -13,6 +16,9 @@ public interface StoreRepository {
     Store update(Store store);
 
     Optional<Store> findByMerchantIdAndStoreId(MerchantId merchantId, StoreId storeId);
+
+    /** The stores among {@code keys} that belong to the merchant named with them (at most 10; one query). */
+    List<Store> findAllByMerchantAndStore(Collection<StoreKey> keys);
 
     Store close(Store store);
 

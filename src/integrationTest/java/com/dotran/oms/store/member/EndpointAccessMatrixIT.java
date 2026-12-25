@@ -1,5 +1,6 @@
 package com.dotran.oms.store.member;
 
+import com.dotran.oms.store.infrastructure.security.InternalAccess;
 import com.dotran.oms.store.support.PostgresIT;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -66,12 +67,13 @@ class EndpointAccessMatrixIT {
         AUTHENTICATED,
         /** platform-admin from an oms-admin token. */
         ADMIN,
-        /** A service token of a client in app.security.internal-clients (InternalAccessSliceTest). */
+        /** A service token of a client named for the path in app.security.internal-access (InternalAccessSliceTest). */
         INTERNAL
     }
 
     private static final Map<String, Access> EXPECTED = new TreeMap<>(Map.ofEntries(
             Map.entry("POST /internal/v1/store/merchants/{merchantId}/stores/{storeId}/order-quote", Access.INTERNAL),
+            Map.entry("POST /internal/v1/store/cart-items", Access.INTERNAL),
             Map.entry("POST /v1/store/merchants", Access.AUTHENTICATED),
             Map.entry("GET /v1/store/merchants/{merchantId}", Access.MEMBER),
             Map.entry("POST /v1/store/merchants/{merchantId}/stores", Access.OWNER_ONLY),
@@ -127,6 +129,7 @@ class EndpointAccessMatrixIT {
 
     @Autowired private MockMvc mvc;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private InternalAccess internalAccess;
     @Autowired @Qualifier("requestMappingHandlerMapping") private RequestMappingHandlerMapping mappings;
 
     @Test
@@ -155,6 +158,26 @@ class EndpointAccessMatrixIT {
             String path = parts[1].replaceAll("\\{[^}]+}", UUID.randomUUID().toString());
             mvc.perform(request(HttpMethod.valueOf(parts[0]), path)).andExpect(status().isUnauthorized());
         }
+    }
+
+    @Test
+    @DisplayName("every /internal handler has a client list, and every list a handler")
+    void internalHandlersHaveClients() {
+        assertThat(internalAccess.getInternalAccess()).extracting(InternalAccess.Entry::getPath)
+                .containsExactlyInAnyOrderElementsOf(handlers(Access.INTERNAL).stream()
+                        .map(h -> h.replaceAll("\\{[^}]+}", "*")).toList());
+    }
+
+    @Test
+    @DisplayName("cart-items for cart-service: 200, an unknown store only as not found")
+    void cartItems() throws Exception {
+        mvc.perform(post("/internal/v1/store/cart-items").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stores\": [{\"merchantId\": \"" + UUID.randomUUID() + "\", \"storeId\": \""
+                                + UUID.randomUUID() + "\", \"skus\": [\"A\"]}]}")
+                        .with(jwt().jwt(j -> j.subject("service-account").audience(List.of("oms-internal"))
+                                .claim("azp", "cart-service"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.stores[0].found").value(false))
+                .andExpect(jsonPath("$.stores[0].skus[0].found").value(false));
     }
 
     @Test

@@ -20,8 +20,9 @@ Stores (config, address, business hours, availability windows), the store's **ow
   `application.yaml`): `/v1` **ENFORCE** (401 without a token) except three anonymous storefront reads: `GET` store detail,
   product search and product detail (`anonymous-paths`; the same ones oms-gateway opens, so change both together). Their
   use cases check no membership, and `ownerId` in store answers is always null (a sent one is ignored; V16 cleared `stores.owner_id`, a later release drops the column). `/internal`:
-  `internal-mode: ENFORCE`, a service token (audience `oms-internal`) whose `azp` is in `app.security.internal-clients` (`order-service`, `ops`; `InternalClientRule`), else
-  401, or 403 for another client; a new caller must be added to that list first;
+  `internal-mode: ENFORCE`, a service token (audience `oms-internal`) whose `azp` is named **for that path** in
+  `app.security.internal-access` (`InternalAccess`: `order-quote` → `order-service`, `ops`; `cart-items` → `cart-service`),
+  else 401, or 403 for another client and for a path without an entry; a new endpoint or caller is added there first;
   `/v1/store/admin/**` needs the realm role `platform-admin` from an `oms-admin` token. Every other path is
   denied (Swagger only with `oms.security.public-docs`, localdev; actuator only on the management port). `@CurrentUser
   UserId` in controllers.
@@ -113,9 +114,11 @@ Stores (config, address, business hours, availability windows), the store's **ow
 
   | Metric | Counts |
   |---|---|
-  | `store.security.denied{reason}` | the security chains: MISSING_TOKEN, INVALID_TOKEN, FORBIDDEN (admin paths, a service not named for `/internal`), KEYS_UNAVAILABLE |
+  | `store.security.denied{reason}` | the security chains: MISSING_TOKEN, INVALID_TOKEN, FORBIDDEN (admin paths, a service not named for the `/internal` path, or a path without an entry), KEYS_UNAVAILABLE |
   | `store.access.denied{reason}` | the access checks (`StoreExceptionHandler`): NOT_FOUND (not a member, store not held, wrong member or invitation id), FORBIDDEN (role or action not allowed) |
   | `store.member.busy` | 503 `MEMBER_BUSY`: a lock wait, deadlock or deadline of a member write, or a seller write's wait for the acting member's row; not the admin republish, which answers a busy member with 200 |
+  | `store.cart_items.refused` | 503 `CART_ITEMS_BUSY`: no permit for another cart read |
+  | `store.schedule.unreadable` | a store answered to `order-quote` or `cart-items` as closed because its time zone or business day cannot be read |
   | `store.merchant.limit_reached` | 409 `MERCHANT_LIMIT_REACHED`: a registration beyond the account's 5 |
   | `security.jwks.fetch.failures` | gauge: failed fetches of the signing keys in a row |
 
@@ -124,7 +127,9 @@ Stores (config, address, business hours, availability windows), the store's **ow
   of probing. Invite and member edit do count it.
 - **Alerts** to define with the alert backend (open question 70 in oms-workspace): `security.jwks.fetch.failures` > 0 for
   2 min; any KEYS_UNAVAILABLE; a spike of INVALID_TOKEN; `store.access.denied` rising (a wrong setting, or someone trying
-  ids; see *Not counted*); `store.member.busy` rising (a member or invitation row stays locked, or the database is slow).
+  ids; see *Not counted*); `store.member.busy` rising (a member or invitation row stays locked, or the database is slow);
+  `store.cart_items.refused` rising (carts show unknown prices: the database is slow, or 4 cart reads at once are too few);
+  `store.schedule.unreadable` > 0 (a store that never sells: find it by its time zone and business hours).
 
 ## Layout (`com.dotran.oms.store`)
 
@@ -144,8 +149,8 @@ Stores (config, address, business hours, availability windows), the store's **ow
 | | `infrastructure/mapper`, `cloud`, `excel`, `client`, `swagger` | Entity ↔ domain mappers; S3; Excel import reader (`ProductExcelReader`); stub clients for other services; OpenAPI groups |
 
 Areas used across packages: `merchant`, `member`, `invitation`, `store`, `storeconfig`, `storeproduct`, `collection`, `impex`,
-`orderquote`. `infrastructure/security`: `SecurityConfig`, `ManagementPortRequestMatcher`,
-`MicrometerSecurityDenialListener`; `infrastructure/metrics`: `AccessRefusalMetrics`. Members are persisted with plain JDBC
+`orderquote`, `cartitems`. `infrastructure/security`: `SecurityConfig`, `InternalAccess`, `InternalClientRule`, `ManagementPortRequestMatcher`,
+`MicrometerSecurityDenialListener`; `infrastructure/metrics`: `AccessRefusalMetrics`, `InternalReadMetrics`. Members are persisted with plain JDBC
 (`MerchantMemberPersistenceAdapter`), not JPA.
 
 ## Logging (MDC)
@@ -171,7 +176,7 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
 4. **Event?** If other contexts must know: build with `OutboxEventHelper`, save with `OutboxEventRepository` **in the same transaction**. Never use a Kafka client. Topic = `eventType` (PascalCase, unique across OMS). Add the JSON Schema + row to `oms-workspace/architecture/`.
 5. **REST**: controller under `/v1/store/merchants/{merchantId}/stores/...`, request DTO with Jakarta validation, `@CurrentUser UserId actor` as the first parameter and set on the command, map Request → Cmd and Dto → Response in `infrastructure/rest/mapper`.
 6. **Errors**: domain exception → handler in `StoreExceptionHandler` (extends `oms-core` `GlobalExceptionHandler`); messages in `common/constants/Constants`.
-7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V16`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `merchant_registration_counters` is keyed by `user_id` (it counts per account, not per merchant). Exception: `store.debezium_heartbeat`
+7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V17`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `merchant_registration_counters` is keyed by `user_id` (it counts per account, not per merchant). Exception: `store.debezium_heartbeat`
    belongs to the connector setup (`development` repo `sql/store-outbox-cdc.sql`), has no `merchant_id` and is not managed by
    Flyway today — do not add a migration for it while that script creates it (open question 55 in oms-workspace).
 8. **Tests** (mirror the package): domain model test, service test, controller test, adapter test. A seller endpoint also goes into `SellerUseCaseAccessTest`, `SellerSecuritySliceTest`, the table of `EndpointAccessMatrixIT` and the lists of `SellerApplicationIT` (the last two fail when a handler is missing).
@@ -182,7 +187,7 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   `MemberSecuritySliceTest`, `InvitationSecuritySliceTest`, `MemberManagementSliceTest`, `SellerSecuritySliceTest` (`@WebMvcTest` with
   `SecurityConfig` and `jwt()`: which paths need a token, the admin role
   and client, the error bodies; `jwt()` bypasses the decoder, so issuer, audience and expiry are oms-core's tests),
-  `SecurityConfigPropertiesTest` (the committed `oms.security`, since the integration job is not a required check),
+  `SecurityConfigPropertiesTest` (the committed `oms.security`, since the integration job is not a required check), `SecurityConfigStartupTest` (which `internal-access` lists stop a start; none with OPEN),
   `CoreProfileConfigTest` (also the actuator's port and exposure). `SellerSecuritySliceTest` also proves that actuator is
   closed on the main port. Contract: `MerchantMemberChangedContractTest` validates the helper's payloads (through the
   application `ObjectMapper` and `valueToTree`, as the outbox adapter) against `src/contractTest/resources` (byte-equal
@@ -207,7 +212,8 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   `SellerAccessIT` (each endpoint by each role: the answer, no table changed, nothing published), `SellerWriteRaceIT`
   (every write waits for the acting member's row, and each 503 is counted; removal, edit and transfer in both orders; the lock timeout is put
   back), `SellerWriteTimeoutIT` (the transaction deadlines, a registration's included).
-  `ManagementPortIT` (real servers on two random ports: what each port answers).
+  `ManagementPortIT` (real servers on two random ports: what each port answers). `CartItemsIT` (exact pairs, unusual codes, the
+  picture, the number of statements through `pg_stat_statements`, query plans, the 2 s deadline, the 5th read refused).
 
 ## Git workflow
 
@@ -254,7 +260,18 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   time filter on read-back values). SKUs: 0..100 codes (400 above or for no list), de-duplicated in request order, matched
   exactly; unknown, removed, null, blank, > 100-character or NUL-containing codes → `found = false` (never a 400 for the whole store),
   read with one JPQL projection (`findSkuQuoteRows`, no aggregate loaded). Only
-  the clients in `app.security.internal-clients` may call it. "Now" comes from the `Clock` bean (`ClockConfig`).
+  its clients in `app.security.internal-access` may call it. "Now" comes from the `Clock` bean (`ClockConfig`).
+- **Cart items (internal, ADR 0011)**: `POST /internal/v1/store/cart-items` (`GetCartItemsService`), for cart-service only:
+  1..10 stores, each once, each with at least one code, 1..100 codes in all (400 otherwise); **four queries whatever the
+  size** (`CartItemsIT` counts them). A store that does not exist and one of another merchant give the same `found: false`
+  entry, never a 404. Codes as in the order quote (`SkuCodes`), open status from the same `Store.openAt` and the same
+  window query. The SKU query joins exact (store, code) pairs and binds them with `createArrayOf`: never the joined
+  `"{…}"` literal the UUID queries use, a code may hold a comma or a quote. **Never make this use case
+  `@Transactional`**: it takes one of 4 permits (`app.cart-items`, `CartItemsLimits`) before it opens its transaction, so a
+  flood of cart pages holds at most 4 of the pool's 10 connections; no permit within 200 ms → 503
+  `CART_ITEMS_BUSY` + `Retry-After: 1`. A slow read is cut off within about 2 s (a 500; cart-service treats any 5xx as unknown).
+- **`internal-access` is checked only with ENFORCE**, in the code that builds the chain: a mistake stops a normal start and
+  names the entry, never one with the switch below. The former `app.security.internal-clients` stops the start too.
 - **`OMS_SECURITY_INTERNALMODE=OPEN` is an emergency switch with limits**: calls to `/internal` without a token pass again (a
   WARN at startup), but a token that is sent is still checked. It helps with a wrong client list; not with a wrong issuer
   or audience, nor with keys that cannot be loaded (then order-service must also stop sending its token: revert that change).

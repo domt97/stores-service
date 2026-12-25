@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 
 import java.util.Optional;
@@ -15,8 +16,8 @@ public interface SpringDataStoreAvailabilityRepository extends JpaRepository<Sto
 
     Optional<StoreAvailabilityEntity> findByIdAndStoreId(UUID id, UUID storeId);
 
-    /** Windows covering {@code now}; compared by the database with an Instant bound like the writes (index idx_store_availability_lookup). */
-    @Query("select a from StoreAvailabilityEntity a where a.storeId = :storeId and a.cancelled = false "
+    /** Windows of these stores covering {@code now}, the only such time filter; compared by the database with an Instant bound like the writes (index idx_store_availability_lookup). */
+    @Query("select a from StoreAvailabilityEntity a where a.storeId in :storeIds and a.cancelled = false "
             + "and a.startTime <= :now and (a.endTime is null or a.endTime > :now)")
-    List<StoreAvailabilityEntity> findActiveCovering(@Param("storeId") UUID storeId, @Param("now") Instant now);
+    List<StoreAvailabilityEntity> findActiveCovering(@Param("storeIds") Collection<UUID> storeIds, @Param("now") Instant now);
 }
