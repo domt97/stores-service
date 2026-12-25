@@ -263,10 +263,14 @@ abstract class SellerApplicationIT {
     }
 
     static ProductImportData importFile(String sku) {
+        return importFile(sku, "VND");
+    }
+
+    static ProductImportData importFile(String sku, String currency) {
         return ProductImportData.builder()
                 .products(List.of(ProductImportRow.builder().reference("R1").name("Imported").build()))
                 .skus(List.of(ProductSKUImportRow.builder().productRef("R1").sku(SKU.of(sku)).name("L")
-                        .price(new BigDecimal("20000")).currency("VND").build()))
+                        .price(new BigDecimal("20000")).currency(currency).build()))
                 .images(List.of(ProductImageImportRow.builder().productRef("R1").imageUrl("https://img.test/i.jpg").build()))
                 .build();
     }

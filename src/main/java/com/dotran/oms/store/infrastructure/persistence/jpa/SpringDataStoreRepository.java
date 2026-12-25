@@ -26,5 +26,8 @@ public interface SpringDataStoreRepository extends JpaRepository<StoreEntity, UU
     @Query("UPDATE StoreEntity s SET s.status = :status WHERE s.merchantId = :merchantId and s.id = :storeId")
     int updateStoreStatus(@Param("merchantId") UUID merchantId, @Param("storeId") UUID storeId, @Param("status") StoreStatus status);
 
+    @Query("SELECT c.currency FROM StoreConfigEntity c WHERE c.store.merchantId = :merchantId AND c.store.id = :storeId")
+    Optional<String> findCurrency(@Param("merchantId") UUID merchantId, @Param("storeId") UUID storeId);
+
     boolean existsByMerchantIdAndId(UUID merchantId, UUID id);
 }

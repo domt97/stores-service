@@ -20,10 +20,16 @@ public class Constants {
     public static final String ERROR_MSG_MERCHANT_NOT_FOUND = "Merchant not found";
     public static final String ERROR_MSG_MERCHANT_CODE_ALREADY_EXISTS = "Merchant code already exists";
     public static final String ERROR_MSG_STORE_NOT_FOUND = "Store not found";
+    public static final String ERROR_MSG_STORE_CODE_INVALID = "A store code has 1 to 20 of the letters A-Z, digits and _ (no spaces, no -, no accents)";
+    public static final String ERROR_MSG_STORE_CODE_TAKEN = "Another store of this merchant already has this code";
+    public static final String ERROR_MSG_STORE_CURRENCY_INVALID = "The store currency must be a 3-letter ISO 4217 currency code, e.g. VND";
+    public static final String ERROR_MSG_STORE_CURRENCY_FIXED = "The currency of a store cannot change (it is %s)";
+    public static final String ERROR_MSG_STORE_WITHOUT_CURRENCY = "The store has no currency in its settings, so its products cannot be priced";
     public static final String ERROR_MSG_INVITATION_NOT_FOUND = "Invitation not found";
     public static final String ERROR_MSG_MEMBER_NOT_FOUND = "Member not found";
     public static final String ERROR_MSG_PRODUCT_NOT_FOUND = "Product not found";
     public static final String ERROR_MSG_SKU_CURRENCY_INVALID = "Currency must be a 3-letter code (SKU %s)";
+    public static final String ERROR_MSG_SKU_CURRENCY_NOT_STORES = "Prices must be in %s, the currency of the store (SKU %s)";
     public static final String ERROR_MSG_SKU_PRICE_INVALID = "Price must be zero or more, below 10^16, with at most 2 decimals (SKU %s)";
     public static final String ERROR_MSG_SKU_PRICE_NOT_WHOLE_VND = "A VND price must be a whole number (SKU %s)";
     public static final String ERROR_MSG_PRODUCT_LIMITS = "A product has at most %d SKUs, %d images and a description of %d characters";

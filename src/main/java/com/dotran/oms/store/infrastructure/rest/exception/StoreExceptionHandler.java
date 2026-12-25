@@ -1,5 +1,8 @@
 package com.dotran.oms.store.infrastructure.rest.exception;
 
+import com.dotran.oms.core.exception.BusinessException;
+import com.dotran.oms.store.domain.exception.StoreCurrencyFixedException;
+import com.dotran.oms.store.domain.exception.StoreCodeTakenException;
 import com.dotran.oms.store.application.impex.product.ImportBusyException;
 import com.dotran.oms.store.application.impex.product.StoreImportRunningException;
 import com.dotran.oms.store.application.service.cartitems.CartItemsBusyException;
@@ -99,6 +102,14 @@ public class StoreExceptionHandler extends GlobalExceptionHandler {
     public ErrorResponse merchantLimitReached(MerchantLimitReachedException ex, HttpServletRequest request) {
         refusals.merchantLimit();
         log.info("Merchant registration refused: {}", ex.getCode());
+        return errorResponse(HttpStatus.CONFLICT, ex, request);
+    }
+
+    /** 409 {@code STORE_CODE_TAKEN} (create) or {@code STORE_CURRENCY_FIXED} (settings); nothing written, INFO. */
+    @ExceptionHandler(value = {StoreCodeTakenException.class, StoreCurrencyFixedException.class})
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse storeConflict(BusinessException ex, HttpServletRequest request) {
+        log.info("Store write refused: {}", ex.getCode());
         return errorResponse(HttpStatus.CONFLICT, ex, request);
     }
 

@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.storeproduct;
 
+import com.dotran.oms.store.domain.valueobject.StoreConfig;
 import com.dotran.oms.core.annotation.UseCase;
 import com.dotran.oms.core.domain.id.SKU;
 import com.dotran.oms.core.exception.NotFoundException;
@@ -51,7 +52,8 @@ public class CreateStoreProductUseCaseService implements CreateStoreProductUseCa
         }
 
         StoreProduct storeProduct = storeProductMapper.fromCreateStoreProductCmd(createStoreProductCmd);
-        storeProduct.initState();
+        storeProduct.initState(StoreConfig.priceCurrency(storeRepository
+                .findCurrency(createStoreProductCmd.getMerchantId(), createStoreProductCmd.getStoreId()).orElse(null)));
 
         // BR-CAT-02 / BR-CAT-09: a SKU code is unique within the store, removed SKUs included.
         Set<SKU> inUse = storeProductRepository.findSkuCodesInStore(createStoreProductCmd.getStoreId(),

@@ -1,5 +1,10 @@
 package com.dotran.oms.store.domain.valueobject;
 
+import com.dotran.oms.store.common.constants.Constants;
+import com.dotran.oms.core.exception.ValidationException;
+import java.util.Currency;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import com.dotran.oms.core.exception.BusinessException;
 import com.dotran.oms.store.domain.model.BusinessHour;
 import lombok.AccessLevel;
@@ -15,9 +20,11 @@ import java.time.ZonedDateTime;
 import java.util.List;
 
 @Getter
-@Builder
+@Builder(toBuilder = true)
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
 public class StoreConfig {
+
+    private static final Pattern CURRENCY_CODE = Pattern.compile("[A-Za-z]{3}");
 
     private final boolean autoAcceptOrder;
     private final boolean allowPreOrder;
@@ -27,6 +34,42 @@ public class StoreConfig {
     private final String currency;
     private final Integer preparationTimeMinutes;
     private final Integer maxOrdersPerDay;
+
+    /**
+     * The settings of a new store: the currency must be real money (ISO 4217, with minor units defined) and is kept in
+     * capitals. Checked here and never in the builder: rows read from the database use that, and a store with an old bad
+     * value must still open.
+     */
+    public StoreConfig forNewStore() {
+        String code = capitals(currency);
+        if (code == null || !isMoney(code)) {
+            throw new ValidationException(Constants.ERROR_MSG_STORE_CURRENCY_INVALID);
+        }
+        return toBuilder().currency(code).build();
+    }
+
+    /** The currency every price of the store is in (BR-STO-09), or a 400 when its settings do not hold a usable one. */
+    public static String priceCurrency(String storedCurrency) {
+        String code = capitals(storedCurrency);
+        if (code == null) {
+            throw new ValidationException(Constants.ERROR_MSG_STORE_WITHOUT_CURRENCY);
+        }
+        return code;
+    }
+
+    /** Trimmed, in capitals; null unless it is three ASCII letters (checked first: {@code toUpperCase} turns ı into I). */
+    public static String capitals(String currency) {
+        String code = currency == null ? "" : currency.trim();
+        return CURRENCY_CODE.matcher(code).matches() ? code.toUpperCase(Locale.ROOT) : null;
+    }
+
+    private static boolean isMoney(String code) {
+        try {
+            return Currency.getInstance(code).getDefaultFractionDigits() >= 0;   // -1: XXX, gold, …
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
 
     public StoreConfig withUpdated(Boolean autoAcceptOrder,
                                    Boolean allowPreOrder,

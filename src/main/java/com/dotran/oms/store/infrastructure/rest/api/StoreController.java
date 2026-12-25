@@ -66,7 +66,7 @@ public class StoreController {
     private final CancelStoreAvailabilityUseCase cancelStoreAvailabilityUseCase;
 
     @SecurityRequirement(name = SecurityConfig.BEARER)
-    @Operation(summary = "Create a new store", description = "Creates a new store for the specified merchant with the provided details")
+    @Operation(summary = "Create a new store", description = "Creates a new store. Its code (A-Z, 0-9 and _, at most 20; small letters become capitals) and its currency (ISO 4217) cannot change later")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "201", description = "Store created successfully",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = StoreDetailResponse.class))),
@@ -75,7 +75,7 @@ public class StoreController {
             @ApiResponse(responseCode = "503", description = "MEMBER_BUSY: the caller's membership is being changed, nothing written; try again (Retry-After)", content = @Content),
             @ApiResponse(responseCode = "400", description = "Invalid request body", content = @Content),
             @ApiResponse(responseCode = "404", description = "Merchant not found", content = @Content),
-            @ApiResponse(responseCode = "409", description = "Store already exists", content = @Content)
+            @ApiResponse(responseCode = "409", description = "STORE_CODE_TAKEN: another store of the merchant has this code", content = @Content)
     })
     @PostMapping("/merchants/{merchantId}/stores")
     @ResponseStatus(HttpStatus.CREATED)

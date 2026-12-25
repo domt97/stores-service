@@ -98,6 +98,10 @@ public class StoreProductImportHandler extends
         warnAboutOrphanRows(context, productRefRowMap.keySet(), productImageImportRowMap.keySet(), "image");
 
         validateSkuCodes(context, data.getSkus());
+        // The whole file at once, so the seller sees every wrong row and not the first product's only.
+        StoreProduct.checkCurrencies(data.getSkus().stream()
+                .filter(row -> productRefRowMap.containsKey(row.getProductRef()))
+                .map(row -> new StoreProduct.PricedSku(row.getSku(), row.getCurrency())).toList(), context.getStoreCurrency());
 
         log.info("Validation Product Import - END, {} products validated.", productRefRowMap.size());
     }
@@ -237,7 +241,7 @@ public class StoreProductImportHandler extends
                     .images(transformImageRows(productId, imageRowList))
                     .build();
 
-            storeProduct.initState();
+            storeProduct.initState(context.getStoreCurrency());
 
             storeProductList.add(storeProduct);
         }

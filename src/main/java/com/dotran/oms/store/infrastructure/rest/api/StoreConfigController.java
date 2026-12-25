@@ -77,6 +77,7 @@ public class StoreConfigController {
             @ApiResponse(responseCode = "403", description = "STAFF: only the OWNER or a MANAGER of the store", content = @Content),
             @ApiResponse(responseCode = "503", description = "MEMBER_BUSY: the caller's membership is being changed, nothing written; try again (Retry-After)", content = @Content),
             @ApiResponse(responseCode = "400", description = "Invalid request body", content = @Content),
+            @ApiResponse(responseCode = "409", description = "STORE_CURRENCY_FIXED: the currency of a store cannot change; nothing written", content = @Content),
             @ApiResponse(responseCode = "404", description = "Store not found", content = @Content)
     })
     @PutMapping("/merchants/{merchantId}/stores/{storeId}/configs")

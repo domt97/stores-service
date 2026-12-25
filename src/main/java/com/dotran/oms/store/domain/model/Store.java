@@ -1,5 +1,9 @@
 package com.dotran.oms.store.domain.model;
 
+import com.dotran.oms.store.domain.exception.StoreCurrencyFixedException;
+import com.dotran.oms.core.exception.ValidationException;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.Optional;
 import java.util.EnumSet;
 import java.time.ZonedDateTime;
@@ -27,12 +31,16 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.dotran.oms.store.common.constants.Constants.ERROR_MSG_STORE_CODE_INVALID;
+import static com.dotran.oms.store.common.constants.Constants.ERROR_MSG_STORE_CURRENCY_INVALID;
 import static com.dotran.oms.store.common.constants.Constants.ERROR_MSG_STORE_IS_NOT_CLOSED;
 
 @Getter
 @SuperBuilder
 @EqualsAndHashCode(callSuper = true)
 public class Store extends AggregateRoot<StoreId> {
+
+    private static final Pattern CODE = Pattern.compile("[A-Za-z0-9_]{1,20}");
 
     private MerchantId merchantId;
     private String name;
@@ -48,6 +56,7 @@ public class Store extends AggregateRoot<StoreId> {
     private Instant createdAt;
     private Instant updatedAt;
 
+    /** A new store; its code (BR-STO-01) becomes part of every order number and never changes. */
     public static Store initStore(MerchantId merchantId,
                                   String name,
                                   String code,
@@ -57,7 +66,7 @@ public class Store extends AggregateRoot<StoreId> {
                 .id(StoreId.newStoreId())
                 .merchantId(merchantId)
                 .name(name)
-                .code(code)
+                .code(checkedCode(code))
                 .email(email)
                 .phone(phone)
                 .status(StoreStatus.ACTIVE)
@@ -67,12 +76,25 @@ public class Store extends AggregateRoot<StoreId> {
                 .build();
     }
 
+    /** Trimmed, checked, then in capitals: in this order, because {@code toUpperCase} turns ı into I and ß into SS. */
+    private static String checkedCode(String code) {
+        String trimmed = code == null ? "" : code.trim();
+        if (!CODE.matcher(trimmed).matches()) {
+            throw new ValidationException(ERROR_MSG_STORE_CODE_INVALID);
+        }
+        return trimmed.toUpperCase(Locale.ROOT);
+    }
+
     public void addAddress(Address address) {
         this.address = address;
     }
 
+    /** The settings of a new store. */
     public void addConfig(StoreConfig config) {
-        this.config = config;
+        if (config == null) {
+            throw new ValidationException(ERROR_MSG_STORE_CURRENCY_INVALID);
+        }
+        this.config = config.forNewStore();
     }
 
     public void addBusinessHour(List<BusinessHour> businessHours) {
@@ -107,6 +129,15 @@ public class Store extends AggregateRoot<StoreId> {
         this.status = StoreStatus.ACTIVE;
     }
 
+    /** The currency every price of this store is in (BR-STO-09); a 400 when its settings do not hold a usable one. */
+    public String priceCurrency() {
+        return StoreConfig.priceCurrency(config == null ? null : config.getCurrency());
+    }
+
+    /**
+     * New settings. The currency cannot change (decided 2026-12-25): every item of the store would stop being sellable at
+     * once, and product writes do not lock the store. The same currency in small letters is fine and is kept in capitals.
+     */
     public void updateConfig(Boolean autoAcceptOrder,
                              Boolean allowPreOrder,
                              LocalTime openingTime,
@@ -115,13 +146,17 @@ public class Store extends AggregateRoot<StoreId> {
                              String currency,
                              Integer preparationTimeMinutes,
                              Integer maxOrdersPerDay) {
+        String fixed = priceCurrency();
+        if (!fixed.equals(StoreConfig.capitals(currency))) {
+            throw new StoreCurrencyFixedException(fixed);
+        }
         this.config = this.config.withUpdated(
                 autoAcceptOrder,
                 allowPreOrder,
                 openingTime,
                 closingTime,
                 timeZone,
-                currency,
+                fixed,
                 preparationTimeMinutes,
                 maxOrdersPerDay);
         this.updatedAt = Instant.now();

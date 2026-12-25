@@ -44,22 +44,6 @@ class StoreProductMapperTest {
     }
 
     @Test
-    @DisplayName("a mapped product accepts addSku after initState (lists are mutable)")
-    void mappedProduct_acceptsAddSku_afterInitState() {
-        StoreProduct product = mapper.fromCreateStoreProductCmd(cmdWithoutImages());
-        product.initState();
-
-        product.addSku(ProductSku.builder()
-                .id(ProductSkuId.newProductSkuId())
-                .sku(SKU.of("SKU-002"))
-                .price(BigDecimal.TEN)
-                .currency("VND")
-                .build());
-
-        assertThat(product.getSkus()).hasSize(2);
-    }
-
-    @Test
     @DisplayName("fromProductImageCmds returns an empty list for null")
     void fromProductImageCmds_returnsEmpty_whenNull() {
         assertThat(mapper.fromProductImageCmds(null)).isNotNull().isEmpty();

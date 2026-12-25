@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.store;
 
+import com.dotran.oms.store.domain.valueobject.StoreConfig;
 import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
@@ -77,7 +78,7 @@ class CreateStoreServiceTest {
         CreateStoreCmd cmd = CreateStoreCmd.builder()
                 .merchantId(merchantId)
                 .name("My Store")
-                .code("STR001")
+                .code("str001")
                 .email("store@test.com")
                 .phone("0123456789")
                 .build();
@@ -100,12 +101,14 @@ class CreateStoreServiceTest {
                 .build();
 
         when(merchantRepository.findById(merchantId)).thenReturn(Optional.of(merchant));
+        when(storeDataMapper.fromStoreConfigCmdToStoreConfig(any())).thenReturn(StoreConfig.builder().currency("vnd").build());
         when(storeRepository.create(any(Store.class))).thenReturn(savedStore);
         when(storeDataMapper.toStoreDetailDto(savedStore)).thenReturn(expectedDto);
 
         StoreDetailDto result = createStoreService.create(cmd);
 
         assertThat(result).isEqualTo(expectedDto);
-        verify(storeRepository).create(argThat(store -> store.getMerchantId().equals(merchantId)));
+        verify(storeRepository).create(argThat(store -> store.getMerchantId().equals(merchantId)
+                && store.getCode().equals("STR001") && store.getConfig().getCurrency().equals("VND")));
     }
 }

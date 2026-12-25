@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.impex;
 
+import java.util.Optional;
 import com.dotran.oms.store.domain.exception.MemberBusyException;
 import com.dotran.oms.store.domain.exception.MemberAccessNotFoundException;
 import com.dotran.oms.core.exception.ForbiddenException;
@@ -95,6 +96,7 @@ class ImportProductServiceTest {
     private void merchantAndStoreExist() {
         when(merchantRepository.existsById(cmd.getMerchantId())).thenReturn(true);
         when(storeRepository.existsByMerchantIdAndStoreId(cmd.getMerchantId(), cmd.getStoreId())).thenReturn(true);
+        when(storeRepository.findCurrency(cmd.getMerchantId(), cmd.getStoreId())).thenReturn(Optional.of("vnd"));
     }
 
     @Test
@@ -120,7 +122,7 @@ class ImportProductServiceTest {
         order.verify(storeProductImportReader).read(cmd.getMerchantId(), cmd.getStoreId(), ImportFileName.of("products.xlsx"));
         order.verify(productImportHandler).execute(
                 argThat(ctx -> ctx.getMerchantId().equals(cmd.getMerchantId()) && ctx.getStoreId().equals(cmd.getStoreId())
-                        && ctx.getActor().equals(ACTOR)),
+                        && ctx.getActor().equals(ACTOR) && ctx.getStoreCurrency().equals("VND")),
                 eq(data));
     }
 
@@ -216,6 +218,19 @@ class ImportProductServiceTest {
     }
 
     @Test
+    @DisplayName("a store without settings → 400 before the file is read")
+    void storeWithoutCurrency_400() {
+        when(merchantRepository.existsById(cmd.getMerchantId())).thenReturn(true);
+        when(storeRepository.existsByMerchantIdAndStoreId(cmd.getMerchantId(), cmd.getStoreId())).thenReturn(true);
+        when(storeRepository.findCurrency(cmd.getMerchantId(), cmd.getStoreId())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> importProductService.execute(cmd))
+                .isInstanceOf(ValidationException.class).hasMessageContaining("no currency in its settings");
+
+        verifyNoInteractions(storeProductImportReader, productImportHandler);
+    }
+
+    @Test
     @DisplayName("file not in the store's folder → the reader's 404 propagates (not 200 FAILED), the import never starts")
     void fileNotFound_404_propagates() {
         merchantAndStoreExist();
@@ -261,6 +276,7 @@ class ImportProductServiceTest {
         ImportStoreProductCmd other = ImportStoreProductCmd.builder().fileName("other.xlsx")
                 .merchantId(cmd.getMerchantId()).storeId(StoreId.newStoreId()).build();
         when(storeRepository.existsByMerchantIdAndStoreId(other.getMerchantId(), other.getStoreId())).thenReturn(true);
+        when(storeRepository.findCurrency(other.getMerchantId(), other.getStoreId())).thenReturn(Optional.of("VND"));
         return other;
     }
 

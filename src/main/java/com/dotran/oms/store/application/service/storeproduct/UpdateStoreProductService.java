@@ -71,7 +71,7 @@ public class UpdateStoreProductService implements UpdateStoreProductUseCase {
         long readVersion = cmd.getVersion();
         ProductChangeSet changes;
         try {
-            changes = product.replace(toReplacement(cmd), Instant.now());
+            changes = product.replace(toReplacement(cmd), store.priceCurrency(), Instant.now());
         } catch (ValidationException | ProductRuleViolationException e) {
             // Judged against a state the client has not seen: report the conflict, not the rule.
             if (product.getVersion() != readVersion) {

@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.impex;
 
+import com.dotran.oms.store.domain.valueobject.StoreConfig;
 import com.dotran.oms.core.annotation.UseCase;
 import com.dotran.oms.core.exception.BusinessException;
 import com.dotran.oms.core.exception.ForbiddenException;
@@ -36,7 +37,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * Excel product import. Order: file name checked (400, BR-CAT-16: a plain name inside the store's import folder,
  * before any lookup) → the caller may edit the store (404/403, {@link SellerAccessGuard}; again after the wait for a slot,
- * and on the locked member row in the handler's transaction) → merchant and store checked (404) → one import per store (409 if this store already
+ * and on the locked member row in the handler's transaction) → merchant and store checked (404) → the store's currency read (400 without a usable one; it never changes, so before
+ * the wait) → one import per store (409 if this store already
  * imports) → a server slot (waits up to {@code slotWaitSeconds}; 503 if the server stays saturated) → the
  * file read and checked against the limits (BR-CAT-13; 400/422/500, no transaction) → the handler validates the rows
  * and writes the products and their ProductCreated outbox rows in ONE transaction (TransactionTemplate in its
@@ -49,6 +51,7 @@ import java.util.concurrent.TimeUnit;
  * What the client sees:
  * <ul>
  *   <li>400 — fileName is not a plain file name (BR-CAT-16);</li>
+ *   <li>400 — the store has no usable currency in its settings (BR-STO-09);</li>
  *   <li>403 — a member that holds the store without the right to import (STAFF);</li>
  *   <li>503 {@code MEMBER_BUSY} — the caller's membership is being changed: nothing written, try again;</li>
  *   <li>404 — not a member, a store the member does not hold, merchant not found, or store not found for this merchant, or the file is not in the store's import folder;</li>
@@ -102,6 +105,9 @@ public class ImportProductService implements ImportStoreProductUseCase {
         if (!storeRepository.existsByMerchantIdAndStoreId(importCmd.getMerchantId(), importCmd.getStoreId())) {
             throw new NotFoundException(Constants.ERROR_MSG_STORE_NOT_FOUND);
         }
+        // It cannot change (Store.updateConfig), so one read before the wait is enough.
+        String storeCurrency = StoreConfig.priceCurrency(
+                storeRepository.findCurrency(importCmd.getMerchantId(), importCmd.getStoreId()).orElse(null));
         if (!runningStores.add(importCmd.getStoreId())) {
             log.warn("Import rejected, store already importing: merchant={} store={}",
                     importCmd.getMerchantId().getValue(), importCmd.getStoreId().getValue());
@@ -112,7 +118,7 @@ public class ImportProductService implements ImportStoreProductUseCase {
             try {
                 // The wait may have lasted slotWaitSeconds: a member removed meanwhile learns nothing about the file.
                 requireEditor(importCmd);
-                return importFile(importCmd, fileName);
+                return importFile(importCmd, fileName, storeCurrency);
             } finally {
                 slots.release();
             }
@@ -146,7 +152,7 @@ public class ImportProductService implements ImportStoreProductUseCase {
         }
     }
 
-    private ImportResult importFile(ImportStoreProductCmd importCmd, ImportFileName fileName) {
+    private ImportResult importFile(ImportStoreProductCmd importCmd, ImportFileName fileName, String storeCurrency) {
         Instant startTime = Instant.now();
         ProductImportData productImportData =
                 storeProductImportReader.read(importCmd.getMerchantId(), importCmd.getStoreId(), fileName);
@@ -154,6 +160,7 @@ public class ImportProductService implements ImportStoreProductUseCase {
         ProductImportContext context = ProductImportContext.builder()
                 .merchantId(importCmd.getMerchantId())
                 .storeId(importCmd.getStoreId())
+                .storeCurrency(storeCurrency)
                 .actor(importCmd.getActor())
                 .build();
 
