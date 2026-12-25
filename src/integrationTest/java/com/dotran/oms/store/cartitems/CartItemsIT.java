@@ -12,6 +12,7 @@ import com.dotran.oms.store.application.dto.orderquote.OrderQuoteDto;
 import com.dotran.oms.store.application.repository.StoreProductRepository;
 import com.dotran.oms.store.application.repository.StoreRepository;
 import com.dotran.oms.store.application.service.cartitems.CartItemsBusyException;
+import com.dotran.oms.store.application.service.orderquote.OrderQuoteBusyException;
 import com.dotran.oms.store.application.usecase.cartitems.GetCartItemsUseCase;
 import com.dotran.oms.store.application.usecase.orderquote.GetOrderQuoteUseCase;
 import com.dotran.oms.store.domain.enums.AvailabilityType;
@@ -53,7 +54,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** The cart's read on Postgres: exact pairs, the picture, the number of statements, the index, the deadline and the permits. */
-@TestPropertySource(properties = "spring.datasource.hikari.maximum-pool-size=10")
+@TestPropertySource(properties = "spring.datasource.hikari.maximum-pool-size=12")
 @DisplayName("cart-items on Postgres")
 class CartItemsIT extends PostgresIT {
 
@@ -343,5 +344,53 @@ class CartItemsIT extends PostgresIT {
             readers.shutdown();
         }
         holder.join();
+    }
+
+    @Test
+    @DisplayName("2 order quotes hang in the database: the 3rd is busy without a connection, a cart read still runs; "
+            + "a hanging quote is cut off within about 2 s and its permit comes back")
+    void thirdQuoteIsBusy() throws Exception {
+        HikariDataSource pool = dataSource.unwrap(HikariDataSource.class);
+        GetOrderQuoteCmd quote = GetOrderQuoteCmd.builder().merchantId(MerchantId.of(merchantA)).storeId(StoreId.of(storeA))
+                .skus(List.of("X")).build();
+        orderQuote.get(quote); // warm: the first read's preparation would eat into the 2 s of the hanging ones
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+        CompletableFuture<Void> holder = CompletableFuture.runAsync(() -> holding().executeWithoutResult(s -> {
+            // the quote reads it; a cart with only impossible codes does not
+            jdbc.execute("LOCK TABLE product_skus IN ACCESS EXCLUSIVE MODE");
+            locked.countDown();
+            Concurrency.await(release);
+        }));
+        try {
+            Concurrency.await(locked);
+            long start = System.nanoTime();
+            List<CompletableFuture<OrderQuoteDto>> hanging = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                hanging.add(CompletableFuture.supplyAsync(() -> orderQuote.get(quote), callers));
+            }
+            long deadline = System.nanoTime() + Duration.ofSeconds(1).toNanos();
+            while (pool.getHikariPoolMXBean().getActiveConnections() < 3 && System.nanoTime() < deadline) {
+                Concurrency.sleep(10);
+            }
+            assertThat(pool.getHikariPoolMXBean().getActiveConnections()).as("the lock and 2 quotes").isEqualTo(3);
+
+            assertThatThrownBy(() -> orderQuote.get(quote)).isInstanceOf(OrderQuoteBusyException.class);
+            assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isEqualTo(3);
+            assertThat(read(items(merchantA, storeA, " "))).as("quotes and carts have their own permits").hasSize(1);
+
+            for (CompletableFuture<OrderQuoteDto> cut : hanging) {
+                assertThatThrownBy(cut::join).hasRootCauseInstanceOf(java.sql.SQLException.class);
+            }
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isBetween(Duration.ofMillis(900), Duration.ofSeconds(4));
+        } finally {
+            release.countDown();
+            callers.shutdown();
+        }
+        holder.join();
+        for (int i = 0; i < 3; i++) {
+            assertThat(orderQuote.get(quote).skus()).hasSize(1);
+        }
     }
 }

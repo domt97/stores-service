@@ -27,7 +27,7 @@ import java.util.UUID;
  * {@code POST} because of the SKU list; read-only.
  * Answers: 200; 400 (no list, more than 100 codes, a path id that is not a UUID); 401 (no valid service token); 403 (a
  * client that is not named); 404 merchant, or store not of this merchant (final for the caller); 503
- * {@code AUTH_UNAVAILABLE} (no signing key loaded).
+ * {@code AUTH_UNAVAILABLE} (no signing key loaded) or {@code ORDER_QUOTE_BUSY} (too many quotes at once: also before a 404).
  */
 @Hidden
 @WebAdapter

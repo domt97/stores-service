@@ -6,6 +6,7 @@ import com.dotran.oms.store.domain.exception.StoreCodeTakenException;
 import com.dotran.oms.store.application.impex.product.ImportBusyException;
 import com.dotran.oms.store.application.impex.product.StoreImportRunningException;
 import com.dotran.oms.store.application.service.cartitems.CartItemsBusyException;
+import com.dotran.oms.store.application.service.orderquote.OrderQuoteBusyException;
 import com.dotran.oms.store.domain.exception.CollectionChangedConcurrentlyException;
 import com.dotran.oms.store.domain.exception.MemberAccessNotFoundException;
 import com.dotran.oms.store.domain.exception.MemberBusyException;
@@ -150,6 +151,22 @@ public class StoreExceptionHandler extends GlobalExceptionHandler {
                 .body(ErrorResponse.builder()
                         .error(ex.getMessage())
                         .code(CartItemsBusyException.CODE)
+                        .timestamp(Instant.now())
+                        .status(HttpStatus.SERVICE_UNAVAILABLE.value())
+                        .path(request.getRequestURI())
+                        .build());
+    }
+
+    /** Too many order quotes at once (ADR 0011): 503 {@code ORDER_QUOTE_BUSY} with {@code Retry-After}; counted, INFO. */
+    @ExceptionHandler(value = {OrderQuoteBusyException.class})
+    public ResponseEntity<ErrorResponse> orderQuoteBusy(OrderQuoteBusyException ex, HttpServletRequest request) {
+        internalReads.orderQuoteRefused();
+        log.info("Order quote refused: no permit");
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(OrderQuoteBusyException.RETRY_AFTER_SECONDS))
+                .body(ErrorResponse.builder()
+                        .error(ex.getMessage())
+                        .code(OrderQuoteBusyException.CODE)
                         .timestamp(Instant.now())
                         .status(HttpStatus.SERVICE_UNAVAILABLE.value())
                         .path(request.getRequestURI())

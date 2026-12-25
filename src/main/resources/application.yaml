@@ -17,7 +17,7 @@ spring:
     password: ${DB_PASSWORD:postgres}
 
     hikari:
-      maximum-pool-size: 10
+      maximum-pool-size: 12   # 4 imports + 4 cart reads + 2 order quotes at once leave 2 for the rest
       minimum-idle: 5
       idle-timeout: 30000
       connection-timeout: 20000
@@ -101,6 +101,10 @@ app:
   cart-items:
     permits: ${CART_ITEMS_PERMITS:4}
     permit-wait: ${CART_ITEMS_PERMIT_WAIT:200ms}
+  # Order quotes at once per instance (OrderQuoteLimits; at most 2) and how long one more waits before its 503.
+  order-quote:
+    permits: ${ORDER_QUOTE_PERMITS:2}
+    permit-wait: ${ORDER_QUOTE_PERMIT_WAIT:400ms}
   # Excel product import limits (BR-CAT-13); see ProductImportLimits for the meaning of each value.
   import:
     max-bytes: ${IMPORT_MAX_BYTES:5242880}
@@ -117,7 +121,7 @@ app:
     max-zip-entry-bytes: 16777216
     min-inflate-ratio: 0.01
     permits: ${IMPORT_PERMITS:0}            # 0 = from the heap: one slot per heap-per-import-bytes, one kept free
-    # An import holds a database connection (pool of 10): more than 4 leaves too few beside the cart reads (cart-items).
+    # An import holds a database connection (pool of 12): more than 4 leaves too few beside the cart reads and order quotes.
     max-permits: ${IMPORT_MAX_PERMITS:4}
     max-waiting: 20
     heap-per-import-bytes: 134217728

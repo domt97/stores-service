@@ -2,6 +2,7 @@ package com.dotran.oms.store.infrastructure.security;
 
 import com.dotran.oms.core.security.OmsSecurityProperties;
 import com.dotran.oms.store.application.config.CartItemsLimits;
+import com.dotran.oms.store.application.config.OrderQuoteLimits;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -107,9 +108,27 @@ class SecurityConfigPropertiesTest {
         }
     }
 
+    @Test
+    @DisplayName("order quotes: 2 at once, 400 ms wait; more than 2 permits or a wait above 500 ms stops the startup")
+    void orderQuoteLimits() {
+        runner.run(context -> {
+            OrderQuoteLimits limits = Binder.get(context.getEnvironment()).bind("app.order-quote", OrderQuoteLimits.class).get();
+            assertThat(limits.getPermits()).isEqualTo(2);
+            assertThat(limits.getPermitWait()).isEqualTo(Duration.ofMillis(400));
+            assertThat(context.getEnvironment().getProperty("spring.datasource.hikari.maximum-pool-size"))
+                    .as("4 imports, 4 cart reads, 2 quotes and 2 for the rest").isEqualTo("12");
+        });
+        ApplicationContextRunner limited = new ApplicationContextRunner().withUserConfiguration(LimitsConfig.class);
+        limited.withPropertyValues("app.order-quote.permit-wait=500ms", "app.order-quote.permits=1")
+                .run(context -> assertThat(context).hasNotFailed());
+        for (String wrong : List.of("permits=3", "permits=0", "permit-wait=501ms", "permit-wait=-1ms")) {
+            limited.withPropertyValues("app.order-quote." + wrong).run(context -> assertThat(context).as(wrong).hasFailed());
+        }
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties
-    @Import(CartItemsLimits.class)
+    @Import({CartItemsLimits.class, OrderQuoteLimits.class})
     static class LimitsConfig {
     }
 

@@ -128,6 +128,7 @@ Stores (config, address, business hours, availability windows), the store's **ow
   | `store.access.denied{reason}` | the access checks (`StoreExceptionHandler`): NOT_FOUND (not a member, store not held, wrong member or invitation id), FORBIDDEN (role or action not allowed) |
   | `store.member.busy` | 503 `MEMBER_BUSY`: a lock wait, deadlock or deadline of a member write, or a seller write's wait for the acting member's row; not the admin republish, which answers a busy member with 200 |
   | `store.cart_items.refused` | 503 `CART_ITEMS_BUSY`: no permit for another cart read |
+  | `store.order_quote.refused` | 503 `ORDER_QUOTE_BUSY`: no permit for another order quote |
   | `store.schedule.unreadable` | a store answered to `order-quote` or `cart-items` as closed because its time zone or business day cannot be read |
   | `store.merchant.limit_reached` | 409 `MERCHANT_LIMIT_REACHED`: a registration beyond the account's 5 |
   | `security.jwks.fetch.failures` | gauge: failed fetches of the signing keys in a row |
@@ -139,6 +140,8 @@ Stores (config, address, business hours, availability windows), the store's **ow
   2 min; any KEYS_UNAVAILABLE; a spike of INVALID_TOKEN; `store.access.denied` rising (a wrong setting, or someone trying
   ids; see *Not counted*); `store.member.busy` rising (a member or invitation row stays locked, or the database is slow);
   `store.cart_items.refused` rising (carts show unknown prices: the database is slow, or 4 cart reads at once are too few);
+  `store.order_quote.refused` > 0 (order-service repeats once, at once; refused twice, it rejects
+  the checkout for good with `STORE_UNAVAILABLE`);
   `store.schedule.unreadable` > 0 (a store that never sells: find it by its time zone and business hours).
 
 ## Layout (`com.dotran.oms.store`)
@@ -225,7 +228,8 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   `StoreCodeAndCurrencyIT` (on `SellerApplicationIT`: each answer of the store code and currency rules; a refusal changes
   no table and publishes nothing; two stores created at once with one code).
   `ManagementPortIT` (real servers on two random ports: what each port answers). `CartItemsIT` (exact pairs, unusual codes, the
-  picture, the number of statements through `pg_stat_statements`, query plans, the 2 s deadline, the 5th read refused).
+  picture, the number of statements through `pg_stat_statements`, query plans, the 2 s deadline, the 5th read refused;
+  the 3rd order quote refused while a cart read runs).
 
 ## Git workflow
 
@@ -260,7 +264,7 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
 - **Removed SKUs** stay in `product_skus` (`removed_at`) and keep their code reserved in the store (`uk_product_skus_store_sku`). `StoreProduct.getSkus()` (and every read built on it) leaves them out; only `StoreProduct.replace()` uses `getAllSkusIncludingRemoved()`. Each PUT loads all rows, removed ones included.
 - **Excel import writes in one transaction**: `StoreProductImportHandler.process` saves the products and their `ProductCreated` outbox rows inside `TransactionTemplate.execute`, so they commit or roll back together; validation and transform run before it. The oms-core template calls `process` on `this`, so `@Transactional` on it would be ignored — keep the `TransactionTemplate`, and never move the outbox write back to `postImport`. Its first statement is `accessGuard.lockStoreEditor`; its deadline is `app.import.write-timeout` (30 s), because it holds the importer's member row that long. `ImportProductService` rethrows `ForbiddenException`, `MemberAccessNotFoundException` and `MemberBusyException`: a refused caller gets 403, 404 or 503, never 200 FAILED. Never make `ImportProductService` transactional: its catch-all (→ 200 FAILED) would then commit products without their events. The S3 read stays outside the transaction. **File location (BR-CAT-16)**: the client sends only `fileName`; the bucket comes from `aws.s3.store-product-bucket` (`S3Properties`; no default outside `localdev`, so startup fails if `AWS_S3_STORE_PRODUCT_BUCKET` is unset or blank; localdev `localdev-store-products` = Terraform) and the key is `{merchantId}/{storeId}/imports/{fileName}` (`S3Properties.importKey`, merchant and store from the path). `ImportFileName` is the rule (1–255 UTF-8 bytes, no `/` `\`, no Unicode Cc/Cf/Zl/Zp, no lone surrogate, not `.`/`..` → 400) and runs first in `ImportProductService`; never take a bucket or a folder from the request again. A missing object (`NoSuchKey`) → 404; the role needs `s3:ListBucket` on the prefix, or S3 answers 403 and the import ends in 500. Status table: `ImportProductService` / `ProductExcelReader` Javadoc (400 file name, 401, 403 and 404 access, checked again after the slot wait and in the write transaction, 404 merchant/store/file, 409 store already importing, 503 server busy or `MEMBER_BUSY`, 400 file shape and limits, 422 not Excel, 200 FAILED rule broken with nothing written, generic message for internal errors).
 - **Import upload (BR-CAT-17)**: `POST …/products/import-uploads` (`CreateImportUploadService`) checks the size (1..`max-bytes`, 400), the caller (404, 403), merchant and store (404), picks `{uuid}.xlsx` and returns a presigned PUT from `S3ImportUploadSigner` (bucket and key from `S3Properties.importKey`, the same location the reader reads; signed content length, xlsx content type and tag `purpose=import-upload`, which the `development` lifecycle rule deletes after 7 days; valid `app.import.upload-url-ttl`, 15 min, at most 1 h). `sizeBytes` is the exact size (a `BigDecimal` with 18 digits at most, so 1.5 is a 400, not a 1-byte URL). The URL is a bearer link: never log it, never put it in a `toString` or an exception message; the response is `Cache-Control: no-store`. `S3PresignerConfig` copies the branches of oms-core `S3Config` (kept here because only this service presigns, system rule 6): change both together, move it to oms-core when a second context presigns. The signing role needs `s3:PutObject` and `s3:PutObjectTagging` on `*/*/imports/*`.
-- **Excel import limits (BR-CAT-13)** live in `ProductImportLimits` (`app.import.*`). `ProductExcelReader` streams the file: S3 object copied to a temp file (≤ 5 MB, download aborted beyond), opened lazily (`OPCPackage.open(File, READ)`), only the three import sheets read with SAX, row caps per sheet and a text/styles budget. Never go back to `XSSFWorkbook`/`WorkbookFactory` (they load every cell into heap). `java.io.tmpdir` must be writable. The zip's central directory is checked first (POI would otherwise read every entry into memory). Concurrency: one import per store (409); server slots = heap / `heap-per-import-bytes` − 1, at most `max-permits` (4, the database pool is 10), waiting up to `slot-wait-seconds` with at most `max-waiting` waiters (503 otherwise); the reader sets POI's `ZipSecureFile` max entry size and min inflate ratio JVM-wide. Measured at -Xmx512m: 3 imports at the budgets ≤ 367 MB heap.
+- **Excel import limits (BR-CAT-13)** live in `ProductImportLimits` (`app.import.*`). `ProductExcelReader` streams the file: S3 object copied to a temp file (≤ 5 MB, download aborted beyond), opened lazily (`OPCPackage.open(File, READ)`), only the three import sheets read with SAX, row caps per sheet and a text/styles budget. Never go back to `XSSFWorkbook`/`WorkbookFactory` (they load every cell into heap). `java.io.tmpdir` must be writable. The zip's central directory is checked first (POI would otherwise read every entry into memory). Concurrency: one import per store (409); server slots = heap / `heap-per-import-bytes` − 1, at most `max-permits` (4, the database pool is 12), waiting up to `slot-wait-seconds` with at most `max-waiting` waiters (503 otherwise); the reader sets POI's `ZipSecureFile` max entry size and min inflate ratio JVM-wide. Measured at -Xmx512m: 3 imports at the budgets ≤ 367 MB heap.
 - **Collection membership (add/remove-products) is idempotent (BR-CAT-15)** and written with single native statements in `SpringDataStoreCollectionRepository`: `INSERT … SELECT … ORDER BY p.id ON CONFLICT DO NOTHING` and a `DELETE` that locks rows `ORDER BY product_id FOR UPDATE`. Always send every requested id (never filter against the loaded collection: it may be stale), never an empty list (native `IN ()`), keep the SQL ordering (overlapping requests would deadlock), and re-read after (`clearAutomatically`). A lock failure becomes 409 (`CollectionChangedConcurrentlyException`).
 - **Order quote (internal, ADR 0007)**: `POST /internal/v1/store/merchants/{merchantId}/stores/{storeId}/order-quote`
   (`GetOrderQuoteService`) is read by order-service at placement and for a delivery quote. It is **advisory, not a
@@ -273,14 +277,19 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   exactly; unknown, removed, null, blank, > 100-character or NUL-containing codes → `found = false` (never a 400 for the whole store),
   read with one JPQL projection (`findSkuQuoteRows`, no aggregate loaded). Only
   its clients in `app.security.internal-access` may call it. "Now" comes from the `Clock` bean (`ClockConfig`).
+  **Never make this use case `@Transactional`**: as for the cart items below, `LimitedReads` takes one of 2 permits
+  (`app.order-quote`, `OrderQuoteLimits`) before the transaction and its connection; none within 400 ms → 503
+  `ORDER_QUOTE_BUSY` + `Retry-After: 1`, also for a store that would be a 404. A read over 2 s is a 500; the wait for a
+  connection (up to 20 s, with the permit held) comes on top when the pool is used up. order-service gives
+  a call 3 s and repeats a 5xx once, at once; a second one rejects the checkout.
 - **Cart items (internal, ADR 0011)**: `POST /internal/v1/store/cart-items` (`GetCartItemsService`), for cart-service only:
   1..10 stores, each once, each with at least one code, 1..100 codes in all (400 otherwise); **four queries whatever the
   size** (`CartItemsIT` counts them). A store that does not exist and one of another merchant give the same `found: false`
   entry, never a 404. Codes as in the order quote (`SkuCodes`), open status from the same `Store.openAt` and the same
   window query. The SKU query joins exact (store, code) pairs and binds them with `createArrayOf`: never the joined
   `"{…}"` literal the UUID queries use, a code may hold a comma or a quote. **Never make this use case
-  `@Transactional`**: it takes one of 4 permits (`app.cart-items`, `CartItemsLimits`) before it opens its transaction, so a
-  flood of cart pages holds at most 4 of the pool's 10 connections; no permit within 200 ms → 503
+  `@Transactional`**: it takes one of 4 permits (`app.cart-items`, `CartItemsLimits`, `LimitedReads`) before it opens its transaction, so a
+  flood of cart pages holds at most 4 of the pool's 12 connections (imports 4, order quotes 2, so 2 stay free for the rest); no permit within 200 ms → 503
   `CART_ITEMS_BUSY` + `Retry-After: 1`. A slow read is cut off within about 2 s (a 500; cart-service treats any 5xx as unknown).
 - **`internal-access` is checked only with ENFORCE**, in the code that builds the chain: a mistake stops a normal start and
   names the entry, never one with the switch below. The former `app.security.internal-clients` stops the start too.

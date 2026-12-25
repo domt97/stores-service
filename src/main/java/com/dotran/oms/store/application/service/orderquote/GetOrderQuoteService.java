@@ -4,6 +4,7 @@ import com.dotran.oms.core.annotation.UseCase;
 import com.dotran.oms.core.domain.id.SKU;
 import com.dotran.oms.core.exception.NotFoundException;
 import com.dotran.oms.store.application.command.orderquote.GetOrderQuoteCmd;
+import com.dotran.oms.store.application.config.OrderQuoteLimits;
 import com.dotran.oms.store.application.dto.orderquote.OrderQuoteDto;
 import com.dotran.oms.store.application.dto.orderquote.SkuQuoteRow;
 import com.dotran.oms.store.application.repository.MerchantRepository;
@@ -17,9 +18,8 @@ import com.dotran.oms.store.domain.model.Merchant;
 import com.dotran.oms.store.domain.model.Store;
 import com.dotran.oms.store.domain.model.StoreAvailability;
 import com.dotran.oms.store.domain.valueobject.OpenStatus;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -34,10 +34,12 @@ import java.util.stream.Collectors;
  * Internal order quote for order-service (ADR 0007): merchant (404) → the merchant's store (404) → the windows covering
  * now → the requested SKUs → open status. Read-only and advisory: statuses and currencies are returned raw, and
  * order-service applies the placement rules. Nothing is written.
+ *
+ * <p>Not {@code @Transactional}: a permit ({@link OrderQuoteLimits}) is taken <b>before</b> the transaction
+ * ({@link LimitedReads}).
  */
 @UseCase
 @Slf4j
-@RequiredArgsConstructor
 public class GetOrderQuoteService implements GetOrderQuoteUseCase {
 
     private final MerchantRepository merchantRepository;
@@ -45,10 +47,26 @@ public class GetOrderQuoteService implements GetOrderQuoteUseCase {
     private final StoreAvailabilityRepository storeAvailabilityRepository;
     private final StoreProductRepository storeProductRepository;
     private final Clock clock;
+    private final LimitedReads reads;
+
+    public GetOrderQuoteService(MerchantRepository merchantRepository, StoreRepository storeRepository,
+                                StoreAvailabilityRepository storeAvailabilityRepository,
+                                StoreProductRepository storeProductRepository, Clock clock,
+                                PlatformTransactionManager transactionManager, OrderQuoteLimits limits) {
+        this.merchantRepository = merchantRepository;
+        this.storeRepository = storeRepository;
+        this.storeAvailabilityRepository = storeAvailabilityRepository;
+        this.storeProductRepository = storeProductRepository;
+        this.clock = clock;
+        this.reads = new LimitedReads(transactionManager, limits.getPermits(), limits.getPermitWait(), OrderQuoteBusyException::new);
+    }
 
     @Override
-    @Transactional(readOnly = true)
     public OrderQuoteDto get(GetOrderQuoteCmd cmd) {
+        return reads.run(() -> read(cmd));
+    }
+
+    private OrderQuoteDto read(GetOrderQuoteCmd cmd) {
         Merchant merchant = merchantRepository.findById(cmd.merchantId())
                 .orElseThrow(() -> new NotFoundException(Constants.ERROR_MSG_MERCHANT_NOT_FOUND));
         Store store = storeRepository.findByMerchantIdAndStoreId(cmd.merchantId(), cmd.storeId())

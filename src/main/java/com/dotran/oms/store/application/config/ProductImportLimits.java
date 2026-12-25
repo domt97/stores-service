@@ -84,7 +84,7 @@ public class ProductImportLimits {
     @PositiveOrZero
     private int permits = 0;
 
-    /** Upper bound of the derived slot count: each import uses a database connection (pool of 10) and CPU. */
+    /** Upper bound of the derived slot count: each import uses a database connection (pool of 12) and CPU. */
     @Positive
     private int maxPermits = 4;
 
