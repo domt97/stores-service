@@ -1,5 +1,6 @@
 package com.dotran.oms.store.domain.model;
 
+import com.dotran.oms.store.domain.valueobject.StoreConfig;
 import com.dotran.oms.core.domain.BaseDomain;
 import com.dotran.oms.core.domain.id.ProductId;
 import com.dotran.oms.core.domain.id.SKU;
@@ -13,16 +14,13 @@ import lombok.experimental.SuperBuilder;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Locale;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 @Getter
 @SuperBuilder
 @EqualsAndHashCode(callSuper = true)
 public class ProductSku extends BaseDomain<ProductSkuId> {
 
-    private static final Pattern CURRENCY_CODE = Pattern.compile("[A-Z]{3}");
     // product_skus.price is NUMERIC(18,2): at most 16 integer digits.
     private static final BigDecimal PRICE_LIMIT = BigDecimal.TEN.pow(16);
 
@@ -114,9 +112,9 @@ public class ProductSku extends BaseDomain<ProductSkuId> {
      */
     public void normaliseForSale() {
         String skuCode = this.sku != null ? this.sku.getValue() : null;
-        String currencyCode = this.currency != null ? this.currency.trim().toUpperCase(Locale.ROOT) : null;
+        String currencyCode = StoreConfig.capitals(this.currency);
 
-        if (null == currencyCode || !CURRENCY_CODE.matcher(currencyCode).matches()) {
+        if (null == currencyCode) {
             throw new ValidationException(String.format(Constants.ERROR_MSG_SKU_CURRENCY_INVALID, skuCode));
         }
 

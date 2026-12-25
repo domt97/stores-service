@@ -1,5 +1,7 @@
 package com.dotran.oms.store.infrastructure.persistence;
 
+import com.dotran.oms.store.domain.exception.StoreCodeTakenException;
+import org.springframework.dao.DataIntegrityViolationException;
 import com.dotran.oms.core.annotation.PersistenceAdapter;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
@@ -24,6 +26,9 @@ import java.util.stream.Collectors;
 @Slf4j
 public class StorePersistenceAdapter implements StoreRepository {
 
+    /** One code per merchant (V4); the other integrity errors stay what they are. */
+    static final String CODE_CONSTRAINT = "uk_merchant_store_code";
+
     private final SpringDataStoreRepository springDataStoreRepository;
     private final StorePersistenceMapper storePersistenceMapper;
 
@@ -34,7 +39,15 @@ public class StorePersistenceAdapter implements StoreRepository {
         storeEntity.setConfig(storePersistenceMapper.fromStoreConfigToStoreConfigEntity(store.getConfig(), storeEntity));
         storeEntity.setBusinessHours(storePersistenceMapper.fromBusinessHourListToEntities(store.getBusinessHours(), storeEntity));
 
-        StoreEntity savedStore = springDataStoreRepository.saveAndFlush(storeEntity);
+        StoreEntity savedStore;
+        try {
+            savedStore = springDataStoreRepository.saveAndFlush(storeEntity);
+        } catch (DataIntegrityViolationException e) {
+            if (ConstraintViolations.violates(e, CODE_CONSTRAINT)) {
+                throw new StoreCodeTakenException();
+            }
+            throw e;
+        }
 
         return storePersistenceMapper.fromEntityToStore(savedStore);
     }
@@ -96,6 +109,11 @@ public class StorePersistenceAdapter implements StoreRepository {
         StoreEntity closedStore = springDataStoreRepository.save(storeEntity);
 
         return storePersistenceMapper.fromEntityToStore(closedStore);
+    }
+
+    @Override
+    public Optional<String> findCurrency(MerchantId merchantId, StoreId storeId) {
+        return springDataStoreRepository.findCurrency(merchantId.getValue(), storeId.getValue());
     }
 
     @Override

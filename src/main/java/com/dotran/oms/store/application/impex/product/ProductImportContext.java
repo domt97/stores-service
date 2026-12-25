@@ -15,6 +15,8 @@ public class ProductImportContext {
 
     private MerchantId merchantId;
     private StoreId storeId;
+    /** The currency every price of the store is in (BR-STO-09), in capitals. */
+    private String storeCurrency;
     /** Who imports: checked again, on the locked row, in the transaction that writes. */
     private UserId actor;
     private List<StoreProduct> products;

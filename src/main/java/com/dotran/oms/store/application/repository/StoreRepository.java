@@ -24,5 +24,8 @@ public interface StoreRepository {
 
     Store reopen(Store store);
 
+    /** The currency in the settings of the merchant's store, as stored; empty when it has none (or there is no such store). */
+    Optional<String> findCurrency(MerchantId merchantId, StoreId storeId);
+
     boolean existsByMerchantIdAndStoreId(MerchantId merchantId, StoreId storeId);
 }

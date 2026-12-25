@@ -57,6 +57,15 @@ Stores (config, address, business hours, availability windows), the store's **ow
   written); `POST /v1/store/admin/merchant-members/republish {merchantId?, after?}` re-sends snapshots (version + 1, at
   most 500 members or 5 s per call, one transaction per member; finished only when `busy` is false and `nextCursor` is
   null; a busy member stops the call so none is passed over).
+- **Store code** (BR-STO-01, `Store.initStore`): 1-20 of A-Z, 0-9 and `_`, unique in the merchant, never changes: it
+  becomes part of every order number. Trimmed, checked, then put in capitals, **in this order** (`toUpperCase` turns `ı`
+  into `I`); V18 put the old ones in capitals and holds the rule (`ck_stores_code`).
+- **One currency per store** (BR-STO-09): a 3-letter ISO 4217 code of real money, checked when the store is created
+  (`StoreConfig.forNewStore`) and fixed from then on (decided 2026-12-25). Every price is in it: create, update and
+  import compare in capitals (`StoreProduct.checkCurrencies`) and name at most 10 SKUs. Never check a currency in the
+  `StoreConfig` builder: rows read from the database use it, and a store with an old bad value must still open. A store
+  without a usable currency in its settings answers 400 to every write that needs it. V18 put the stored ones in
+  capitals: order-service and cart-service compare them with the SKU's exactly (`vnd` would sell nothing).
 - **Reads**: `GET /v1/store/me/memberships` (own ACTIVE memberships), `GET /v1/store/merchants/{m}/stores` (the stores
   the member holds, all for the OWNER; a non-member gets the same 404 as an unknown merchant). Keyset pages, `pageSize`
   1..50 (default 20), opaque `after`.
@@ -95,7 +104,8 @@ Stores (config, address, business hours, availability windows), the store's **ow
 - **Error codes** (API: renaming one is BREAKING): 409 `OWNER_CONFLICT` (the target's row was written meanwhile), 409
   `INVITATION_USED` (an accepted invitation: revoke, or accept again), 409 `INVITATION_INVALID` (U12 at accept), 409
   `ALREADY_MEMBER` (accept by an active member), 409 `MEMBER_CHANGED` (an edit carried a version the member no longer
-  has: reload), 409 `MERCHANT_CODE_TAKEN` and `MERCHANT_LIMIT_REACHED` (registration), 503 `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait
+  has: reload), 409 `MERCHANT_CODE_TAKEN` and `MERCHANT_LIMIT_REACHED` (registration), 409
+  `STORE_CODE_TAKEN` (create store), 409 `STORE_CURRENCY_FIXED` (settings with another currency), 503 `MEMBER_BUSY` + `Retry-After: 1` (a member write's lock wait
   ran out, or a seller write waited 2 s for the acting member's row; nothing written). An invalid user id or request shape is a 400 that never echoes it. The member 404s ("Merchant / Store /
   Invitation / Member not found", `MemberAccessNotFoundException`) and the invitation 409s log at INFO without a stack trace.
 - **Event** `MerchantMemberChanged` (`OutboxEventHelper.createMerchantMemberChangedOutboxEvent`, key = memberId): the
@@ -176,7 +186,7 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
 4. **Event?** If other contexts must know: build with `OutboxEventHelper`, save with `OutboxEventRepository` **in the same transaction**. Never use a Kafka client. Topic = `eventType` (PascalCase, unique across OMS). Add the JSON Schema + row to `oms-workspace/architecture/`.
 5. **REST**: controller under `/v1/store/merchants/{merchantId}/stores/...`, request DTO with Jakarta validation, `@CurrentUser UserId actor` as the first parameter and set on the command, map Request → Cmd and Dto → Response in `infrastructure/rest/mapper`.
 6. **Errors**: domain exception → handler in `StoreExceptionHandler` (extends `oms-core` `GlobalExceptionHandler`); messages in `common/constants/Constants`.
-7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V17`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `merchant_registration_counters` is keyed by `user_id` (it counts per account, not per merchant). Exception: `store.debezium_heartbeat`
+7. **Persistence**: Flyway migration `src/main/resources/db/migration/V<next>__<what>.sql` (latest is `V18`); never edit an applied migration. (Exception, decided 2026-10-29 while only local databases existed: `V3` was edited in place for update-product — `product_skus.store_id`/`removed_at`, `UNIQUE (store_id, sku)`, `store_products.version` — and local DBs were recreated. Don't repeat this once any shared environment exists.) Top-level tables carry `merchant_id`; child tables are scoped through `store_id`. Exception: `merchant_registration_counters` is keyed by `user_id` (it counts per account, not per merchant). Exception: `store.debezium_heartbeat`
    belongs to the connector setup (`development` repo `sql/store-outbox-cdc.sql`), has no `merchant_id` and is not managed by
    Flyway today — do not add a migration for it while that script creates it (open question 55 in oms-workspace).
 8. **Tests** (mirror the package): domain model test, service test, controller test, adapter test. A seller endpoint also goes into `SellerUseCaseAccessTest`, `SellerSecuritySliceTest`, the table of `EndpointAccessMatrixIT` and the lists of `SellerApplicationIT` (the last two fail when a handler is missing).
@@ -196,7 +206,7 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   (`wal_level=logical`), Flyway into schema `store`, the JPA slice with the persistence adapters and the member services
   (`support/PostgresIT`); the outbox is always empty, so `support/WalSlot` reads what Debezium would publish. `MemberSqlIT`
   (V12 constraints by name), `MerchantRegistrationIT` (merchant + OWNER + event in one commit), `MerchantLimitIT` (the 5 per account, what gives a
-  place back, two registrations at once), `FlywayV15MigrationIT` (V15's count on a scratch schema stopped at V14), `FlywayV16MigrationIT`, `OwnerTransferIT` (order,
+  place back, two registrations at once), `FlywayV15MigrationIT` (V15's count on a scratch schema stopped at V14), `FlywayV16MigrationIT`, `FlywayV18MigrationIT` (what it changes and what stops it), `OwnerTransferIT` (order,
   races, a held row → `MEMBER_BUSY`, a member insert never waits on the transfer's merchant lock, the target inserted
   meanwhile → 409), `RepublishIT`, `InvitationSqlIT` (V13 by name), `InvitationWriteIT`, `InvitationListIT` (U15
   filter, keyset, query plans), `InvitationConcurrencyIT`, `InvitationAcceptIT` (every accept case, the snapshot's
@@ -212,6 +222,8 @@ or `@Async` needs a `TaskDecorator` that copies it (none today).
   `SellerAccessIT` (each endpoint by each role: the answer, no table changed, nothing published), `SellerWriteRaceIT`
   (every write waits for the acting member's row, and each 503 is counted; removal, edit and transfer in both orders; the lock timeout is put
   back), `SellerWriteTimeoutIT` (the transaction deadlines, a registration's included).
+  `StoreCodeAndCurrencyIT` (on `SellerApplicationIT`: each answer of the store code and currency rules; a refusal changes
+  no table and publishes nothing; two stores created at once with one code).
   `ManagementPortIT` (real servers on two random ports: what each port answers). `CartItemsIT` (exact pairs, unusual codes, the
   picture, the number of statements through `pg_stat_statements`, query plans, the 2 s deadline, the 5th read refused).
 
@@ -309,4 +321,4 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   `updated_by_user_id` is the author of the last content change (a republish leaves it). No who-did-what history.
 - `InventoryServiceClient` and `PromotionServiceClient` have only stub adapters (`infrastructure/client`: `checkItemDetail` returns `null`, the promotion client is empty) and no caller — don't rely on them.
 - Debezium delivers at least once; anything consuming our events must be idempotent.
-- SKU price rule (3-letter currency stored upper-case; price ≥ 0 with ≤ 2 decimals; VND whole đồng, BR-MER-01) lives in `ProductSku.normaliseForSale()` and runs from `StoreProduct.initState()` and `addSku()`. Any new path that creates or changes SKUs must call it; `StoreProduct.replace()` (update-product) applies it to every SKU in the body, so a legacy SKU that breaks the rule must be corrected when the product is edited. Products read from the DB are not re-validated.
+- SKU price rule (3-letter currency stored upper-case; price ≥ 0 with ≤ 2 decimals; VND whole đồng, BR-MER-01) lives in `ProductSku.normaliseForSale()` and runs from `StoreProduct.initState()`, after the store's currency was compared. Any new path that creates or changes SKUs must do both; `StoreProduct.replace()` (update-product) applies it to every SKU in the body, so a legacy SKU that breaks the rule, or is in another currency than the store's, must be corrected when the product is edited. Products read from the DB are not re-validated.

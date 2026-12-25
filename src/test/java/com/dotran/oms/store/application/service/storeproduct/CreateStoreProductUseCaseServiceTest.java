@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.storeproduct;
 
+import java.util.Optional;
 import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.EventId;
 import com.dotran.oms.core.domain.id.ProductId;
@@ -117,6 +118,7 @@ class CreateStoreProductUseCaseServiceTest {
 
         when(merchantRepository.existsById(merchantId)).thenReturn(true);
         when(storeRepository.existsByMerchantIdAndStoreId(merchantId, storeId)).thenReturn(true);
+        when(storeRepository.findCurrency(merchantId, storeId)).thenReturn(Optional.of("vnd"));
         when(storeProductMapper.fromCreateStoreProductCmd(cmd)).thenReturn(product);
         when(storeProductRepository.create(product)).thenReturn(savedProduct);
         when(outboxEventHelper.createProductCreatedOutboxEvent(eq(merchantId), eq(savedProduct))).thenReturn(outboxEvent);
@@ -162,6 +164,7 @@ class CreateStoreProductUseCaseServiceTest {
     void throwsValidation_whenSkuCurrencyInvalid() {
         when(merchantRepository.existsById(merchantId)).thenReturn(true);
         when(storeRepository.existsByMerchantIdAndStoreId(merchantId, storeId)).thenReturn(true);
+        when(storeRepository.findCurrency(merchantId, storeId)).thenReturn(Optional.of("vnd"));
         when(storeProductMapper.fromCreateStoreProductCmd(cmd)).thenReturn(productWithSku("US"));
 
         assertThatThrownBy(() -> createStoreProductUseCaseService.createProduct(cmd))
@@ -175,6 +178,7 @@ class CreateStoreProductUseCaseServiceTest {
     void throwsConflict_whenSkuCodeInUse() {
         when(merchantRepository.existsById(merchantId)).thenReturn(true);
         when(storeRepository.existsByMerchantIdAndStoreId(merchantId, storeId)).thenReturn(true);
+        when(storeRepository.findCurrency(merchantId, storeId)).thenReturn(Optional.of("vnd"));
         when(storeProductMapper.fromCreateStoreProductCmd(cmd)).thenReturn(productWithSku("VND"));
         when(storeProductRepository.findSkuCodesInStore(storeId, List.of(SKU.of("SKU-001"))))
                 .thenReturn(Set.of(SKU.of("SKU-001")));
@@ -182,6 +186,22 @@ class CreateStoreProductUseCaseServiceTest {
         assertThatThrownBy(() -> createStoreProductUseCaseService.createProduct(cmd))
                 .isInstanceOf(SkuCodeInUseException.class)
                 .hasMessageContaining("SKU-001");
+
+        verifyNothingWritten();
+    }
+
+    @Test
+    @DisplayName("BR-STO-09: a SKU in another currency, or a store without settings → 400, nothing written")
+    void throwsValidation_whenCurrencyIsNotTheStores() {
+        when(merchantRepository.existsById(merchantId)).thenReturn(true);
+        when(storeRepository.existsByMerchantIdAndStoreId(merchantId, storeId)).thenReturn(true);
+        when(storeRepository.findCurrency(merchantId, storeId)).thenReturn(Optional.of("VND"), Optional.empty());
+        when(storeProductMapper.fromCreateStoreProductCmd(cmd)).thenReturn(productWithSku("USD"));
+
+        assertThatThrownBy(() -> createStoreProductUseCaseService.createProduct(cmd))
+                .isInstanceOf(ValidationException.class).hasMessageContaining("SKU-001");
+        assertThatThrownBy(() -> createStoreProductUseCaseService.createProduct(cmd))
+                .isInstanceOf(ValidationException.class).hasMessageContaining("no currency in its settings");
 
         verifyNothingWritten();
     }

@@ -1,5 +1,7 @@
 package com.dotran.oms.store.infrastructure.persistence;
 
+import com.dotran.oms.store.domain.exception.StoreCodeTakenException;
+import org.springframework.dao.DataIntegrityViolationException;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.exception.NotFoundException;
@@ -65,6 +67,21 @@ class StorePersistenceAdapterTest {
 
         assertThat(result).isEqualTo(store);
         verify(springDataStoreRepository).saveAndFlush(entity);
+    }
+
+    @Test
+    @DisplayName("create: a taken code is a StoreCodeTakenException, any other integrity error stays as it is")
+    void create_takenCode() {
+        Store store = activeStore();
+        when(storePersistenceMapper.fromStoreToEntity(store)).thenReturn(mock(StoreEntity.class));
+        DataIntegrityViolationException other = new DataIntegrityViolationException("violates check constraint \"ck_stores_code\"");
+        when(springDataStoreRepository.saveAndFlush(any()))
+                .thenThrow(new DataIntegrityViolationException("x", new RuntimeException(
+                        "duplicate key value violates unique constraint \"uk_merchant_store_code\"")))
+                .thenThrow(other);
+
+        assertThatThrownBy(() -> storePersistenceAdapter.create(store)).isInstanceOf(StoreCodeTakenException.class);
+        assertThatThrownBy(() -> storePersistenceAdapter.create(store)).isSameAs(other);
     }
 
     @Test

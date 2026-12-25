@@ -324,32 +324,10 @@ public class StoreProductPersistenceAdapter implements StoreProductRepository {
 
     /** uk_product_skus_store_sku → 409; any other integrity error is rethrown unchanged. */
     static RuntimeException translateSkuCodeConflict(DataIntegrityViolationException ex) {
-        if (violates(ex, SKU_CODE_CONSTRAINT)) {
+        if (ConstraintViolations.violates(ex, SKU_CODE_CONSTRAINT)) {
             return new SkuCodeInUseException(String.format(Constants.ERROR_MSG_SKU_CODE_IN_USE, "(database)"));
         }
         return ex;
-    }
-
-    /**
-     * Hibernate reports the constraint name ({@code ConstraintViolationException}); with JDBC batching the driver
-     * message sits further down the chain (BatchUpdateException → PSQLException), so every cause is checked.
-     */
-    private static boolean violates(Throwable ex, String constraint) {
-        for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
-            if (cause instanceof org.hibernate.exception.ConstraintViolationException violation
-                    && constraint.equalsIgnoreCase(violation.getConstraintName())) {
-                return true;
-            }
-            if (cause.getMessage() != null && cause.getMessage().contains(constraint)) {
-                return true;
-            }
-            if (cause instanceof java.sql.SQLException sql && sql.getNextException() != null
-                    && sql.getNextException().getMessage() != null
-                    && sql.getNextException().getMessage().contains(constraint)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

@@ -1,5 +1,7 @@
 package com.dotran.oms.store.domain.model;
 
+import com.dotran.oms.store.domain.exception.StoreCurrencyFixedException;
+import com.dotran.oms.core.exception.ValidationException;
 import com.dotran.oms.core.domain.id.StoreId;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.exception.BusinessException;
@@ -178,10 +180,34 @@ class StoreTest {
         @DisplayName("replaces config with updated values")
         void replacesConfig_withNewValues() {
             Store store = storeWithConfig();
-            store.updateConfig(false, true, LocalTime.of(8, 0), LocalTime.of(22, 0), "UTC", "EUR", 15, 50);
+            store.updateConfig(false, true, LocalTime.of(8, 0), LocalTime.of(22, 0), "UTC", " usd ", 15, 50);
 
             assertThat(store.getConfig().isAutoAcceptOrder()).isFalse();
-            assertThat(store.getConfig().getCurrency()).isEqualTo("EUR");
+            assertThat(store.getConfig().getCurrency()).as("the same currency, in capitals").isEqualTo("USD");
+        }
+
+        @Test
+        @DisplayName("another currency, or none, is refused and nothing changes")
+        void currencyIsFixed() {
+            Store store = storeWithConfig();
+            for (String currency : new String[]{"EUR", "", null, "U$D"}) {
+                assertThatThrownBy(() -> store.updateConfig(false, true, null, null, "UTC", currency, 15, 50))
+                        .isInstanceOfSatisfying(StoreCurrencyFixedException.class, e -> {
+                            assertThat(e.getCode()).isEqualTo("STORE_CURRENCY_FIXED");
+                            assertThat(e).hasMessageContaining("USD");
+                        });
+            }
+            assertThat(store.getConfig().isAutoAcceptOrder()).isTrue();
+        }
+
+        @Test
+        @DisplayName("a store without settings, or with an unusable currency, has no price currency: 400, no null pointer")
+        void noPriceCurrency() {
+            assertThatThrownBy(() -> activeStore().priceCurrency()).isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("no currency in its settings");
+            Store broken = Store.builder().config(StoreConfig.builder().currency("1$2").build()).build();
+            assertThatThrownBy(broken::priceCurrency).isInstanceOf(ValidationException.class);
+            assertThat(Store.builder().config(StoreConfig.builder().currency("vnd").build()).build().priceCurrency()).isEqualTo("VND");
         }
 
         @Test
@@ -246,6 +272,39 @@ class StoreTest {
             assertThat(store.getStatus()).isEqualTo(StoreStatus.ACTIVE);
             assertThat(store.getMerchantId()).isEqualTo(merchantId);
             assertThat(store.getId()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("BR-STO-01: 1-20 of A-Z, 0-9 and _; small letters become capitals, spaces around are cut")
+        void codeRule() {
+            assertThat(code(" q1_nguyenHue ")).isEqualTo("Q1_NGUYENHUE");
+            for (String good : new String[]{"Q", "9", "_", "A".repeat(20)}) {
+                assertThat(code(good)).isEqualTo(good);
+            }
+            for (String bad : new String[]{null, "", "  ", "A".repeat(21), "Q1-HUE", "Q1 HUE", "Q1.HUE", "HU\u1EBE", "\u0131", "\u00DF",
+                    "\uFF11", "Q1\n2"}) {
+                assertThatThrownBy(() -> code(bad)).as("code %s", bad).isInstanceOf(ValidationException.class)
+                        .hasMessageContaining("1 to 20");
+            }
+        }
+
+        private String code(String code) {
+            return Store.initStore(MerchantId.newMerchantId(), "My Store", code, null, null).getCode();
+        }
+
+        @Test
+        @DisplayName("a new store needs settings with real money, kept in capitals")
+        void currencyRule() {
+            Store store = Store.initStore(MerchantId.newMerchantId(), "My Store", "STR001", null, null);
+            store.addConfig(StoreConfig.builder().currency(" vnd ").preparationTimeMinutes(20).build());
+            assertThat(store.getConfig().getCurrency()).isEqualTo("VND");
+            assertThat(store.getConfig().getPreparationTimeMinutes()).as("the rest is kept").isEqualTo(20);
+
+            for (String bad : new String[]{null, "", "ABC", "XXX", "XAU", "V1D", "\u0131NR"}) {
+                assertThatThrownBy(() -> store.addConfig(StoreConfig.builder().currency(bad).build())).as("currency %s", bad)
+                        .isInstanceOf(ValidationException.class).hasMessageContaining("ISO 4217");
+            }
+            assertThatThrownBy(() -> store.addConfig(null)).isInstanceOf(ValidationException.class);
         }
 
         @Test

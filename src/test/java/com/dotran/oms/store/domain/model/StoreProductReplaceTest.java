@@ -90,10 +90,10 @@ class StoreProductReplaceTest {
         ProductReplacement base = same(skus);
 
         assertThatThrownBy(() -> stored().replace(new ProductReplacement(" ", base.description(), null, null,
-                ProductStatus.ACTIVE, skus, base.images()), NOW))
+                ProductStatus.ACTIVE, skus, base.images()), "VND", NOW))
                 .isInstanceOf(ValidationException.class).hasMessage("Product name is required");
         assertThatThrownBy(() -> stored().replace(new ProductReplacement("x".repeat(256), base.description(), null, null,
-                ProductStatus.ACTIVE, skus, base.images()), NOW))
+                ProductStatus.ACTIVE, skus, base.images()), "VND", NOW))
                 .isInstanceOf(ValidationException.class).hasMessageContaining("at most 255");
     }
 
@@ -109,7 +109,7 @@ class StoreProductReplaceTest {
                     List.of(spec(null, "B", "200", "vnd", ProductSkuStatus.ACTIVE), spec(null, "A", "100", " VND ", ProductSkuStatus.ACTIVE)),
                     List.of(new ProductReplacement.ImageSpec("https://img/2.jpg", 2), new ProductReplacement.ImageSpec("https://img/1.jpg", 1)));
 
-            ProductChangeSet changes = product.replace(request, NOW);
+            ProductChangeSet changes = product.replace(request, "VND", NOW);
 
             assertThat(changes.isEmpty()).isTrue();
             assertThat(product.getUpdatedAt()).isNull();
@@ -124,7 +124,7 @@ class StoreProductReplaceTest {
             product.getAllSkusIncludingRemoved().set(0, legacy);
 
             ProductChangeSet changes = product.replace(same(List.of(
-                    spec(null, "A", "100", "vnd", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.ACTIVE))), NOW);
+                    spec(null, "A", "100", "vnd", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.ACTIVE))), "VND", NOW);
 
             assertThat(changes.updated()).extracting(sku -> sku.getSku().getValue()).containsExactly("A");
             assertThat(legacy.getCurrency()).isEqualTo("VND");
@@ -137,7 +137,7 @@ class StoreProductReplaceTest {
             product.getAllSkusIncludingRemoved().set(0, storedSku(idA, "A", "100.50", null));
 
             assertThatThrownBy(() -> product.replace(same(List.of(
-                    spec("A", "100.50", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.ACTIVE))), NOW))
+                    spec("A", "100.50", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.ACTIVE))), "VND", NOW))
                     .isInstanceOf(ValidationException.class);
         }
     }
@@ -152,7 +152,7 @@ class StoreProductReplaceTest {
             StoreProduct product = stored();
 
             ProductChangeSet changes = product.replace(same(List.of(
-                    spec("A", "120", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.INACTIVE))), NOW);
+                    spec("A", "120", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.INACTIVE))), "VND", NOW);
 
             assertThat(changes.updated()).extracting(sku -> sku.getId()).containsExactlyInAnyOrder(idA, idB);
             assertThat(product.getSkus()).filteredOn(sku -> sku.getId().equals(idA)).singleElement()
@@ -167,12 +167,12 @@ class StoreProductReplaceTest {
             StoreProduct product = stored();
 
             ProductChangeSet changes = product.replace(same(List.of(spec("A", "100", ProductSkuStatus.ACTIVE),
-                    spec("B", "200", ProductSkuStatus.ACTIVE), spec(null, "C", "9.99", "usd", ProductSkuStatus.ACTIVE))), NOW);
+                    spec("B", "200", ProductSkuStatus.ACTIVE), spec(null, "C", "9", " vnd ", ProductSkuStatus.ACTIVE))), "VND", NOW);
 
             assertThat(changes.added()).singleElement().satisfies(sku -> {
                 assertThat(sku.getId()).isNull();
                 assertThat(sku.getSku().getValue()).isEqualTo("C");
-                assertThat(sku.getCurrency()).isEqualTo("USD");
+                assertThat(sku.getCurrency()).isEqualTo("VND");
                 assertThat(sku.getProductId()).isEqualTo(productId);
                 assertThat(sku.getCreatedAt()).isEqualTo(NOW);
             });
@@ -184,7 +184,7 @@ class StoreProductReplaceTest {
         void missingCode_isRemoved() {
             StoreProduct product = stored();
 
-            ProductChangeSet changes = product.replace(same(List.of(spec("A", "100", ProductSkuStatus.ACTIVE))), NOW);
+            ProductChangeSet changes = product.replace(same(List.of(spec("A", "100", ProductSkuStatus.ACTIVE))), "VND", NOW);
 
             assertThat(changes.removed()).extracting(ProductSku::getId).containsExactly(idB);
             assertThat(product.getSkus()).extracting(ProductSku::getId).containsExactly(idA);
@@ -202,7 +202,7 @@ class StoreProductReplaceTest {
             product.getAllSkusIncludingRemoved().set(1, storedSku(idB, "B", "200.00", Instant.parse("2026-10-01T00:00:00Z")));
 
             ProductChangeSet changes = product.replace(same(List.of(
-                    spec("A", "100", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.ACTIVE))), NOW);
+                    spec("A", "100", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.ACTIVE))), "VND", NOW);
 
             assertThat(changes.updated()).singleElement().satisfies(sku -> {
                 assertThat(sku.getId()).isEqualTo(idB);
@@ -218,7 +218,7 @@ class StoreProductReplaceTest {
             StoreProduct product = stored();
 
             ProductChangeSet changes = product.replace(same(List.of(
-                    spec("a", "100", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.ACTIVE))), NOW);
+                    spec("a", "100", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.ACTIVE))), "VND", NOW);
 
             assertThat(changes.added()).extracting(sku -> sku.getSku().getValue()).containsExactly("a");
             assertThat(changes.removed()).extracting(ProductSku::getId).containsExactly(idA);
@@ -236,7 +236,7 @@ class StoreProductReplaceTest {
             ProductReplacement request = new ProductReplacement("Milk Tea", null, null, null, ProductStatus.ACTIVE,
                     List.of(spec("A", "100", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.ACTIVE)), same(List.of()).images());
 
-            ProductChangeSet changes = product.replace(request, NOW);
+            ProductChangeSet changes = product.replace(request, "VND", NOW);
 
             assertThat(changes.productFieldsChanged()).isTrue();
             assertThat(changes.imagesChanged()).isFalse();
@@ -252,7 +252,7 @@ class StoreProductReplaceTest {
                     List.of(spec("A", "100", ProductSkuStatus.ACTIVE), spec("B", "200", ProductSkuStatus.ACTIVE)),
                     List.of(new ProductReplacement.ImageSpec("https://img/new.jpg", 2), new ProductReplacement.ImageSpec("https://img/1.jpg", 1)));
 
-            ProductChangeSet changes = product.replace(request, NOW);
+            ProductChangeSet changes = product.replace(request, "VND", NOW);
 
             assertThat(changes.imagesChanged()).isTrue();
             assertThat(changes.productFieldsChanged()).isFalse();
@@ -271,7 +271,7 @@ class StoreProductReplaceTest {
         void allowed(ProductStatus from, ProductStatus to) {
             StoreProduct product = stored(from);
 
-            product.replace(with(to, List.of(spec("A", "100", ProductSkuStatus.ACTIVE))), NOW);
+            product.replace(with(to, List.of(spec("A", "100", ProductSkuStatus.ACTIVE))), "VND", NOW);
 
             assertThat(product.getStatus()).isEqualTo(to);
         }
@@ -282,7 +282,7 @@ class StoreProductReplaceTest {
         void backToDraft_rejected(ProductStatus from) {
             StoreProduct product = stored(from);
 
-            assertThatThrownBy(() -> product.replace(with(ProductStatus.DRAFT, List.of(spec("A", "100", ProductSkuStatus.ACTIVE))), NOW))
+            assertThatThrownBy(() -> product.replace(with(ProductStatus.DRAFT, List.of(spec("A", "100", ProductSkuStatus.ACTIVE))), "VND", NOW))
                     .isInstanceOf(ProductRuleViolationException.class);
         }
 
@@ -292,7 +292,7 @@ class StoreProductReplaceTest {
             StoreProduct product = stored();
 
             assertThatThrownBy(() -> product.replace(with(ProductStatus.ACTIVE, List.of(
-                    spec("A", "100", ProductSkuStatus.INACTIVE), spec("B", "200", ProductSkuStatus.INACTIVE))), NOW))
+                    spec("A", "100", ProductSkuStatus.INACTIVE), spec("B", "200", ProductSkuStatus.INACTIVE))), "VND", NOW))
                     .isInstanceOf(ProductRuleViolationException.class);
             assertThat(product.getSkus()).allMatch(sku -> sku.getStatus() == ProductSkuStatus.ACTIVE);
         }
@@ -302,7 +302,7 @@ class StoreProductReplaceTest {
         void inactiveWithoutActiveSku_allowed() {
             StoreProduct product = stored();
 
-            product.replace(with(ProductStatus.INACTIVE, List.of(spec("A", "100", ProductSkuStatus.INACTIVE))), NOW);
+            product.replace(with(ProductStatus.INACTIVE, List.of(spec("A", "100", ProductSkuStatus.INACTIVE))), "VND", NOW);
 
             assertThat(product.getStatus()).isEqualTo(ProductStatus.INACTIVE);
         }
@@ -317,7 +317,7 @@ class StoreProductReplaceTest {
         void idMismatch() {
             StoreProduct product = stored();
 
-            assertThatThrownBy(() -> product.replace(same(List.of(spec(idB, "A", "100", "VND", ProductSkuStatus.ACTIVE))), NOW))
+            assertThatThrownBy(() -> product.replace(same(List.of(spec(idB, "A", "100", "VND", ProductSkuStatus.ACTIVE))), "VND", NOW))
                     .isInstanceOf(ValidationException.class);
         }
 
@@ -326,7 +326,7 @@ class StoreProductReplaceTest {
         void idForNewCode() {
             StoreProduct product = stored();
 
-            assertThatThrownBy(() -> product.replace(same(List.of(spec(ProductSkuId.newProductSkuId(), "NEW", "100", "VND", ProductSkuStatus.ACTIVE))), NOW))
+            assertThatThrownBy(() -> product.replace(same(List.of(spec(ProductSkuId.newProductSkuId(), "NEW", "100", "VND", ProductSkuStatus.ACTIVE))), "VND", NOW))
                     .isInstanceOf(ValidationException.class);
         }
 
@@ -336,17 +336,17 @@ class StoreProductReplaceTest {
             StoreProduct product = stored();
 
             assertThat(product.replace(same(List.of(spec(idA, "A", "100", "VND", ProductSkuStatus.ACTIVE),
-                    spec(idB, "B", "200", "VND", ProductSkuStatus.ACTIVE))), NOW).isEmpty()).isTrue();
+                    spec(idB, "B", "200", "VND", ProductSkuStatus.ACTIVE))), "VND", NOW).isEmpty()).isTrue();
         }
 
         @Test
         @DisplayName("a duplicate code, a blank code, or no SKU")
         void badCodes() {
-            assertThatThrownBy(() -> stored().replace(same(List.of(spec("A", "100", ProductSkuStatus.ACTIVE), spec("A", "100", ProductSkuStatus.ACTIVE))), NOW))
+            assertThatThrownBy(() -> stored().replace(same(List.of(spec("A", "100", ProductSkuStatus.ACTIVE), spec("A", "100", ProductSkuStatus.ACTIVE))), "VND", NOW))
                     .isInstanceOf(ValidationException.class);
-            assertThatThrownBy(() -> stored().replace(same(List.of(spec(" ", "100", ProductSkuStatus.ACTIVE))), NOW))
+            assertThatThrownBy(() -> stored().replace(same(List.of(spec(" ", "100", ProductSkuStatus.ACTIVE))), "VND", NOW))
                     .isInstanceOf(ValidationException.class);
-            assertThatThrownBy(() -> stored().replace(same(List.of()), NOW))
+            assertThatThrownBy(() -> stored().replace(same(List.of()), "VND", NOW))
                     .isInstanceOf(ValidationException.class);
         }
 
@@ -354,8 +354,8 @@ class StoreProductReplaceTest {
         @DisplayName("a blank name or a SKU without status (requests that bypass REST validation)")
         void missingNameOrSkuStatus() {
             assertThatThrownBy(() -> stored().replace(new ProductReplacement(" ", null, null, null, ProductStatus.ACTIVE,
-                    List.of(spec("A", "100", ProductSkuStatus.ACTIVE)), List.of()), NOW)).isInstanceOf(ValidationException.class);
-            assertThatThrownBy(() -> stored().replace(same(List.of(spec("A", "100", null))), NOW))
+                    List.of(spec("A", "100", ProductSkuStatus.ACTIVE)), List.of()), "VND", NOW)).isInstanceOf(ValidationException.class);
+            assertThatThrownBy(() -> stored().replace(same(List.of(spec("A", "100", null))), "VND", NOW))
                     .isInstanceOf(ValidationException.class);
         }
 
@@ -363,15 +363,15 @@ class StoreProductReplaceTest {
         @DisplayName("over the limits: 101 SKUs, 21 images, 5001-character description")
         void overLimits() {
             List<ProductSkuSpec> manySkus = IntStream.range(0, 101).mapToObj(i -> spec("S" + i, "1", ProductSkuStatus.ACTIVE)).toList();
-            assertThatThrownBy(() -> stored().replace(same(manySkus), NOW)).isInstanceOf(ValidationException.class);
+            assertThatThrownBy(() -> stored().replace(same(manySkus), "VND", NOW)).isInstanceOf(ValidationException.class);
 
             List<ProductReplacement.ImageSpec> manyImages = IntStream.range(0, 21)
                     .mapToObj(i -> new ProductReplacement.ImageSpec("https://img/" + i, i)).toList();
             assertThatThrownBy(() -> stored().replace(new ProductReplacement("Milk Tea", "Fresh", null, null, ProductStatus.ACTIVE,
-                    List.of(spec("A", "100", ProductSkuStatus.ACTIVE)), manyImages), NOW)).isInstanceOf(ValidationException.class);
+                    List.of(spec("A", "100", ProductSkuStatus.ACTIVE)), manyImages), "VND", NOW)).isInstanceOf(ValidationException.class);
 
             assertThatThrownBy(() -> stored().replace(new ProductReplacement("Milk Tea", "x".repeat(5001), null, null, ProductStatus.ACTIVE,
-                    List.of(spec("A", "100", ProductSkuStatus.ACTIVE)), List.of()), NOW)).isInstanceOf(ValidationException.class);
+                    List.of(spec("A", "100", ProductSkuStatus.ACTIVE)), List.of()), "VND", NOW)).isInstanceOf(ValidationException.class);
         }
 
         @Test
@@ -381,7 +381,7 @@ class StoreProductReplaceTest {
             List<ProductReplacement.ImageSpec> images = IntStream.range(0, 20)
                     .mapToObj(i -> new ProductReplacement.ImageSpec("https://img/" + i, i)).toList();
 
-            ProductChangeSet changes = stored().replace(new ProductReplacement("Milk Tea", "Fresh", null, null, ProductStatus.ACTIVE, skus, images), NOW);
+            ProductChangeSet changes = stored().replace(new ProductReplacement("Milk Tea", "Fresh", null, null, ProductStatus.ACTIVE, skus, images), "VND", NOW);
 
             assertThat(changes.added()).hasSize(100);
         }
@@ -389,20 +389,28 @@ class StoreProductReplaceTest {
         @Test
         @DisplayName("the SKU price rule applies to added and changed SKUs: a fractional VND price")
         void priceRule() {
-            assertThatThrownBy(() -> stored().replace(same(List.of(spec("A", "100.5", ProductSkuStatus.ACTIVE))), NOW))
+            assertThatThrownBy(() -> stored().replace(same(List.of(spec("A", "100.5", ProductSkuStatus.ACTIVE))), "VND", NOW))
                     .isInstanceOf(ValidationException.class);
-            assertThatThrownBy(() -> stored().replace(same(List.of(spec("A", "100", ProductSkuStatus.ACTIVE), spec("NEW", "0.5", ProductSkuStatus.ACTIVE))), NOW))
+            assertThatThrownBy(() -> stored().replace(same(List.of(spec("A", "100", ProductSkuStatus.ACTIVE), spec("NEW", "0.5", ProductSkuStatus.ACTIVE))), "VND", NOW))
                     .isInstanceOf(ValidationException.class);
         }
     }
 
     @Test
-    @DisplayName("addSku rejects a code the product already has, removed SKUs included")
-    void addSku_rejectsDuplicateCode() {
+    @DisplayName("BR-STO-09: a SKU in another currency than the store's is refused and named; a stored one that stays removed is not looked at")
+    void anotherCurrency_refused() {
         StoreProduct product = stored();
-        product.getAllSkusIncludingRemoved().set(1, storedSku(idB, "B", "200.00", NOW));
+        assertThatThrownBy(() -> product.replace(same(List.of(spec("A", "100", ProductSkuStatus.ACTIVE),
+                spec(null, "B", "200", " usd ", ProductSkuStatus.ACTIVE))), "VND", NOW))
+                .isInstanceOf(ValidationException.class).hasMessage("Prices must be in VND, the currency of the store (SKU B)");
 
-        assertThatThrownBy(() -> product.addSku(storedSku(ProductSkuId.newProductSkuId(), "B", "1", null)))
-                .isInstanceOf(ValidationException.class);
+        // B leaves the product: from then on only what is sent counts
+        product.replace(same(List.of(spec("A", "100", ProductSkuStatus.ACTIVE))), "VND", NOW);
+        product.getAllSkusIncludingRemoved().get(1).applyValuesOf(ProductSku.builder().currency("USD").build(), NOW);
+        product.getAllSkusIncludingRemoved().get(1).remove(NOW);
+        assertThat(product.replace(same(List.of(spec("A", "100", ProductSkuStatus.ACTIVE))), "VND", NOW).isEmpty()).isTrue();
+        assertThatThrownBy(() -> product.replace(same(List.of(spec("A", "100", ProductSkuStatus.ACTIVE),
+                spec(null, "B", "200", "USD", ProductSkuStatus.ACTIVE))), "VND", NOW))
+                .as("reviving it is checked").isInstanceOf(ValidationException.class);
     }
 }

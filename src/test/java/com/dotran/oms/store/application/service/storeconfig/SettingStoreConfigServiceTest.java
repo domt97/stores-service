@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.storeconfig;
 
+import com.dotran.oms.store.domain.exception.StoreCurrencyFixedException;
 import com.dotran.oms.core.domain.id.UserId;
 import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.StoreId;
@@ -28,6 +29,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -100,7 +102,7 @@ class SettingStoreConfigServiceTest {
                 .openingTime(LocalTime.of(8, 0))
                 .closingTime(LocalTime.of(22, 0))
                 .timeZone("UTC")
-                .currency("EUR")
+                .currency("usd")
                 .preparationTimeMinutes(15)
                 .maxOrdersPerDay(200)
                 .build();
@@ -119,5 +121,17 @@ class SettingStoreConfigServiceTest {
 
         assertThat(result).isEqualTo(expectedDto);
         verify(storeRepository).update(store);
+    }
+
+    @Test
+    @DisplayName("another currency: refused, nothing saved")
+    void anotherCurrency_refused() {
+        when(storeRepository.findByMerchantIdAndStoreId(any(), any())).thenReturn(Optional.of(storeWithConfig()));
+        UpdateStoreConfigCmd cmd = UpdateStoreConfigCmd.builder().timeZone("UTC").currency("EUR").build();
+
+        assertThatThrownBy(() -> settingStoreConfigService.setupStoreConfig(UUID.randomUUID(), UUID.randomUUID(), cmd, ACTOR))
+                .isInstanceOf(StoreCurrencyFixedException.class);
+
+        verify(storeRepository, never()).update(any());
     }
 }

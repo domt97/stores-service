@@ -1,5 +1,6 @@
 package com.dotran.oms.store.domain.model;
 
+import com.dotran.oms.store.domain.valueobject.StoreConfig;
 import com.dotran.oms.core.domain.AggregateRoot;
 import com.dotran.oms.core.domain.id.CategoryId;
 import com.dotran.oms.core.domain.id.ProductId;
@@ -38,6 +39,7 @@ public class StoreProduct extends AggregateRoot<ProductId> {
     public static final int MAX_IMAGES = 20;
     public static final int MAX_DESCRIPTION_LENGTH = 5000;
     public static final int MAX_NAME_LENGTH = 255;
+    private static final int MAX_SKUS_NAMED = 10;
 
     private static final Comparator<ProductReplacement.ImageSpec> IMAGE_ORDER = Comparator
             .comparing(ProductReplacement.ImageSpec::displayOrder, Comparator.nullsLast(Comparator.naturalOrder()))
@@ -56,13 +58,36 @@ public class StoreProduct extends AggregateRoot<ProductId> {
     private Instant createdAt;
     private Instant updatedAt;
 
-    public void initState() {
+    /** A SKU code and its currency as they were sent. */
+    public record PricedSku(SKU sku, String currency) {
+    }
+
+    /**
+     * BR-STO-09: every price is in the currency of the store, compared in capitals. A currency that is not three letters
+     * is left to the SKU price rule ({@link ProductSku#normaliseForSale()}) and its message.
+     */
+    public static void checkCurrencies(List<PricedSku> skus, String storeCurrency) {
+        List<String> wrong = skus.stream()
+                .filter(sku -> StoreConfig.capitals(sku.currency()) != null
+                        && !StoreConfig.capitals(sku.currency()).equals(storeCurrency))
+                .map(sku -> sku.sku().getValue())
+                .toList();
+        if (!wrong.isEmpty()) {
+            String named = String.join(", ", wrong.subList(0, Math.min(MAX_SKUS_NAMED, wrong.size())));
+            String more = wrong.size() > MAX_SKUS_NAMED ? " and " + (wrong.size() - MAX_SKUS_NAMED) + " more" : "";
+            throw new ValidationException(String.format(Constants.ERROR_MSG_SKU_CURRENCY_NOT_STORES, storeCurrency, named + more));
+        }
+    }
+
+    /** A new product of a store whose prices are in {@code storeCurrency} ({@link Store#priceCurrency()}). */
+    public void initState(String storeCurrency) {
         // Own mutable copies: callers may pass immutable lists (e.g. Stream.toList() in the mapper).
         this.skus = this.skus != null ? new ArrayList<>(this.skus) : new ArrayList<>();
         this.images = this.images != null ? new ArrayList<>(this.images) : new ArrayList<>();
         checkName(this.name);
         checkLimits(this.description, this.skus.size(), this.images.size());
         checkNoDuplicateCodes(this.skus.stream().map(ProductSku::getSku).toList());
+        checkCurrencies(this.skus.stream().map(sku -> new PricedSku(sku.getSku(), sku.getCurrency())).toList(), storeCurrency);
         this.skus.forEach(ProductSku::normaliseForSale);
         this.status = ProductStatus.ACTIVE;
         checkActiveHasActiveSku(this.status, this.skus.stream().map(ProductSku::getStatus).toList());
@@ -85,8 +110,9 @@ public class StoreProduct extends AggregateRoot<ProductId> {
      * state and nothing was changed. SKUs are matched by code; codes left out are removed (soft), codes sent again are
      * revived. Every SKU in the request passes the SKU price rule ({@link ProductSku#normaliseForSale()}), so a stored
      * SKU that breaks it must be corrected when the product is edited: the ProductUpdated contract requires valid prices.
+     * The same goes for a SKU in another currency than the store's; one that stays removed is not looked at.
      */
-    public ProductChangeSet replace(ProductReplacement replacement, Instant now) {
+    public ProductChangeSet replace(ProductReplacement replacement, String storeCurrency, Instant now) {
         List<ProductSkuSpec> specs = replacement.skus() == null ? List.of() : replacement.skus();
         List<ProductReplacement.ImageSpec> imageSpecs = replacement.images() == null ? List.of() : replacement.images();
 
@@ -101,6 +127,7 @@ public class StoreProduct extends AggregateRoot<ProductId> {
         checkNoDuplicateCodes(specs.stream().map(ProductSkuSpec::sku).toList());
         checkStatusChange(this.status, replacement.status());
         checkActiveHasActiveSku(replacement.status(), specs.stream().map(ProductSkuSpec::status).toList());
+        checkCurrencies(specs.stream().map(spec -> new PricedSku(spec.sku(), spec.currency())).toList(), storeCurrency);
 
         Map<String, ProductSku> storedByCode = new LinkedHashMap<>();
         for (ProductSku stored : skus) {
@@ -237,16 +264,6 @@ public class StoreProduct extends AggregateRoot<ProductId> {
 
     public void deactivate() {
         this.status = ProductStatus.INACTIVE;
-        this.updatedAt = Instant.now();
-    }
-
-    public void addSku(ProductSku sku) {
-        checkLimits(this.description, getSkus().size() + 1, this.images == null ? 0 : this.images.size());
-        List<SKU> codes = new ArrayList<>(this.skus.stream().map(ProductSku::getSku).toList());
-        codes.add(sku.getSku());
-        checkNoDuplicateCodes(codes);
-        sku.normaliseForSale();
-        this.skus.add(sku);
         this.updatedAt = Instant.now();
     }
 

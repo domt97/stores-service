@@ -1,5 +1,7 @@
 package com.dotran.oms.store.infrastructure.rest.exception;
 
+import com.dotran.oms.store.domain.exception.StoreCurrencyFixedException;
+import com.dotran.oms.store.domain.exception.StoreCodeTakenException;
 import com.dotran.oms.store.common.constants.Constants;
 import com.dotran.oms.store.domain.exception.CollectionChangedConcurrentlyException;
 import com.dotran.oms.core.exception.ForbiddenException;
@@ -82,6 +84,16 @@ class StoreExceptionHandlerTest {
         for (Meter meter : registry.getMeters()) {
             assertThat(meter.getId().getTags()).extracting(Tag::getKey).isSubsetOf("reason");
         }
+    }
+
+    @Test
+    @DisplayName("a taken store code and a changed store currency: 409, each with its own code")
+    void storeConflicts() {
+        ErrorResponse taken = handler.storeConflict(new StoreCodeTakenException(), request);
+        assertThat(List.of(taken.getStatus(), taken.getCode())).containsExactly(409, "STORE_CODE_TAKEN");
+        ErrorResponse fixed = handler.storeConflict(new StoreCurrencyFixedException("VND"), request);
+        assertThat(List.of(fixed.getStatus(), fixed.getCode())).containsExactly(409, "STORE_CURRENCY_FIXED");
+        assertThat(fixed.getError()).contains("VND");
     }
 
     @Test

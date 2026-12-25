@@ -42,6 +42,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -69,7 +70,7 @@ class StoreProductImportHandlerTest {
 
 
     private ProductImportContext context() {
-        return ProductImportContext.builder().merchantId(merchantId).storeId(storeId).actor(ACTOR).build();
+        return ProductImportContext.builder().merchantId(merchantId).storeId(storeId).actor(ACTOR).storeCurrency("VND").build();
     }
 
     private ProductImportData validData() {
@@ -366,6 +367,27 @@ class StoreProductImportHandlerTest {
 
             verify(storeProductRepository, never()).saveAll(any());
             verify(outboxEventRepository, never()).saveAll(any());
+        }
+
+        @Test
+        @DisplayName("BR-STO-09: rows in another currency than the store's end the file, all named at once; rows without a product row do not count")
+        void rejectsAnotherCurrency() {
+            ProductImportData valid = dataWithSku("VND", new BigDecimal("10"));
+            List<ProductSKUImportRow> rows = new ArrayList<>(valid.getSkus());
+            for (String[] row : new String[][]{{"REF-001", "B", " usd "}, {"REF-001", "C", "EUR"}, {"NO-PRODUCT", "D", "USD"}}) {
+                rows.add(ProductSKUImportRow.builder().productRef(row[0]).sku(SKU.of(row[1])).price(BigDecimal.TEN).currency(row[2]).build());
+            }
+            ProductImportData file = ProductImportData.builder().products(valid.getProducts()).skus(rows).images(valid.getImages()).build();
+
+            assertThatThrownBy(() -> handler.execute(context(), file)).isInstanceOf(ValidationException.class)
+                    .hasMessage("Prices must be in VND, the currency of the store (SKU B, C)");
+            for (String malformed : new String[]{"", null, "VN"}) {
+                assertThatThrownBy(() -> handler.execute(context(), dataWithSku(malformed, BigDecimal.TEN)))
+                        .isInstanceOf(ValidationException.class).hasMessageContaining("3-letter code (SKU SKU-001)");
+            }
+
+            verifyNoInteractions(transactionManager, outboxEventRepository);
+            verify(storeProductRepository, never()).saveAll(any());
         }
 
         @Test

@@ -85,7 +85,7 @@ public class StoreProductController {
             @ApiResponse(responseCode = "403", description = "STAFF: only the OWNER or a MANAGER of the store", content = @Content),
             @ApiResponse(responseCode = "503", description = "MEMBER_BUSY: the caller's membership is being changed, nothing written; try again (Retry-After)", content = @Content),
             @ApiResponse(responseCode = "409", description = "A SKU code is already used by another product of the store", content = @Content),
-            @ApiResponse(responseCode = "400", description = "Invalid request body, a currency that is not a 3-letter code, a negative price, more than 2 decimals, or a VND price that is not whole", content = @Content),
+            @ApiResponse(responseCode = "400", description = "Invalid request body, a currency that is not a 3-letter code or not the store's, a store without a usable currency, a negative price, more than 2 decimals, or a VND price that is not whole", content = @Content),
             @ApiResponse(responseCode = "404", description = "Merchant not found, or store not found for this merchant", content = @Content)
     })
     @PostMapping("/merchants/{merchantId}/stores/{storeId}/products")
@@ -117,7 +117,7 @@ public class StoreProductController {
             @ApiResponse(responseCode = "401", description = "No or invalid token", content = @Content),
             @ApiResponse(responseCode = "403", description = "STAFF: only the OWNER or a MANAGER of the store", content = @Content),
             @ApiResponse(responseCode = "503", description = "MEMBER_BUSY: the caller's membership is being changed, nothing written; try again (Retry-After)", content = @Content),
-            @ApiResponse(responseCode = "400", description = "Invalid body: limits (100 SKUs, 20 images, 5000-character description), "
+            @ApiResponse(responseCode = "400", description = "Invalid body: a price that is not in the store's currency, a store without a usable currency, limits (100 SKUs, 20 images, 5000-character description), "
                     + "duplicate or blank SKU codes, a SKU id that does not match its code, or the SKU price rule", content = @Content),
             @ApiResponse(responseCode = "404", description = "Merchant, store or product not found", content = @Content),
             @ApiResponse(responseCode = "409", description = "The product changed since the given version, or a SKU code is used by "
@@ -209,7 +209,7 @@ public class StoreProductController {
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = ImportResult.class))),
             @ApiResponse(responseCode = "401", description = "No or invalid token", content = @Content),
             @ApiResponse(responseCode = "403", description = "STAFF: only the OWNER or a MANAGER of the store", content = @Content),
-            @ApiResponse(responseCode = "400", description = "The file can't be read as an import file: too large, too many "
+            @ApiResponse(responseCode = "400", description = "The store has no usable currency in its settings, or the file can't be read as an import file: too large, too many "
                     + "rows, too much text or formatting, missing sheet, bad header, a cell that is not a valid number or id; "
                     + "or a fileName that is not a plain file name (1-255 UTF-8 bytes, no / or \\, no control characters, "
                     + "not . or ..)", content = @Content),

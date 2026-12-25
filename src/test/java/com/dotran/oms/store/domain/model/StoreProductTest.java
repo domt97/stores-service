@@ -1,5 +1,6 @@
 package com.dotran.oms.store.domain.model;
 
+import java.util.stream.IntStream;
 import com.dotran.oms.core.domain.id.ProductId;
 import com.dotran.oms.core.domain.id.SKU;
 import com.dotran.oms.core.domain.id.StoreId;
@@ -59,15 +60,15 @@ class StoreProductTest {
         @Test
         @DisplayName("name: required and at most 255 characters (shared with update)")
         void nameRule() {
-            assertThatThrownBy(() -> named("  ").initState())
+            assertThatThrownBy(() -> named("  ").initState("VND"))
                     .isInstanceOf(ValidationException.class).hasMessage("Product name is required");
-            assertThatThrownBy(() -> named(null).initState())
+            assertThatThrownBy(() -> named(null).initState("VND"))
                     .isInstanceOf(ValidationException.class).hasMessage("Product name is required");
-            assertThatThrownBy(() -> named("x".repeat(256)).initState())
+            assertThatThrownBy(() -> named("x".repeat(256)).initState("VND"))
                     .isInstanceOf(ValidationException.class).hasMessageContaining("at most 255");
 
             StoreProduct max = named("x".repeat(255));
-            max.initState();
+            max.initState("VND");
             assertThat(max.getName()).hasSize(255);
         }
 
@@ -81,7 +82,7 @@ class StoreProductTest {
         @DisplayName("sets status to ACTIVE")
         void setsStatusActive() {
             StoreProduct product = buildProduct();
-            product.initState();
+            product.initState("VND");
             assertThat(product.getStatus()).isEqualTo(ProductStatus.ACTIVE);
         }
 
@@ -94,14 +95,14 @@ class StoreProductTest {
                     .name("No SKUs")
                     .build();
 
-            assertThatThrownBy(product::initState).isInstanceOf(ProductRuleViolationException.class);
+            assertThatThrownBy(() -> product.initState("VND")).isInstanceOf(ProductRuleViolationException.class);
         }
 
         @Test
         @DisplayName("initializes null images to empty list")
         void initializesNullImages() {
             StoreProduct product = buildProduct();
-            product.initState();
+            product.initState("VND");
             assertThat(product.getImages()).isNotNull().isEmpty();
         }
 
@@ -116,7 +117,7 @@ class StoreProductTest {
                     .name("Product")
                     .skus(new ArrayList<>(List.of(sku)))
                     .build();
-            product.initState();
+            product.initState("VND");
             assertThat(product.getSkus()).hasSize(1);
         }
 
@@ -124,7 +125,7 @@ class StoreProductTest {
         @DisplayName("sets createdAt and updatedAt")
         void setsTimestamps() {
             StoreProduct product = buildProduct();
-            product.initState();
+            product.initState("VND");
             assertThat(product.getCreatedAt()).isNotNull();
             assertThat(product.getUpdatedAt()).isNotNull();
         }
@@ -162,23 +163,8 @@ class StoreProductTest {
     }
 
     @Nested
-    @DisplayName("addSku / addImage")
+    @DisplayName("addImage")
     class AddItems {
-
-        @Test
-        @DisplayName("addSku appends a SKU to the list")
-        void addSku_appends() {
-            ProductId productId = ProductId.newProductId();
-            StoreProduct product = StoreProduct.builder()
-                    .id(productId)
-                    .storeId(StoreId.newStoreId())
-                    .name("Product")
-                    .skus(new ArrayList<>())
-                    .build();
-            ProductSku sku = buildSku(productId, BigDecimal.TEN, "VND");
-            product.addSku(sku);
-            assertThat(product.getSkus()).containsExactly(sku);
-        }
 
         @Test
         @DisplayName("addImage appends an image to the list")
@@ -284,44 +270,47 @@ class StoreProductTest {
                     buildSku(productId, BigDecimal.ZERO, "VND"),
                     buildSku(productId, new BigDecimal("25000"), "VND"));
 
-            product.initState();
+            product.initState("VND");
 
             assertThat(product.getSkus()).extracting(ProductSku::getCurrency).containsOnly("VND");
         }
 
         @Test
-        @DisplayName("initState accepts another currency with up to 2 decimals")
-        void initState_acceptsOtherCurrency() {
+        @DisplayName("a store in another currency: up to 2 decimals; small letters and spaces are the same currency")
+        void initState_acceptsTheStoresCurrency() {
             ProductId productId = ProductId.newProductId();
             StoreProduct product = productWith(
                     buildSku(productId, new BigDecimal("9.99"), "USD"),
-                    buildSku(productId, new BigDecimal("12.5"), "EUR"));
+                    buildSku(productId, new BigDecimal("12.5"), " usd "));
 
-            product.initState();
+            product.initState("USD");
 
-            assertThat(product.getSkus()).extracting(ProductSku::getCurrency).containsExactly("USD", "EUR");
+            assertThat(product.getSkus()).extracting(ProductSku::getCurrency).containsExactly("USD", "USD");
         }
 
         @Test
-        @DisplayName("initState normalises the currency code to upper case without surrounding spaces")
-        void initState_normalisesCurrency() {
+        @DisplayName("BR-STO-09: SKUs in another currency than the store's are refused and named, at most 10 of them")
+        void initState_rejectsAnotherCurrency() {
             ProductId productId = ProductId.newProductId();
-            StoreProduct product = productWith(
-                    buildSku(productId, BigDecimal.TEN, "vnd"),
-                    buildSku(productId, BigDecimal.TEN, " usd "));
+            assertThatThrownBy(() -> productWith(buildSku(productId, BigDecimal.TEN, "VND"),
+                    buildSku(productId, BigDecimal.TEN, "usd")).initState("VND"))
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessage("Prices must be in VND, the currency of the store (SKU SKU-002)");
 
-            product.initState();
-
-            assertThat(product.getSkus()).extracting(ProductSku::getCurrency).containsExactly("VND", "USD");
+            ProductSku[] twelve = IntStream.range(0, 12).mapToObj(i -> buildSku(productId, BigDecimal.TEN, "USD"))
+                    .toArray(ProductSku[]::new);
+            assertThatThrownBy(() -> productWith(twelve).initState("VND"))
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("SKU-003, SKU-004").hasMessageEndingWith("SKU-012 and 2 more)");
         }
 
         @Test
         @DisplayName("initState rejects a currency that is not a 3-letter code, or null, without a NullPointerException")
         void initState_rejectsInvalidCurrency() {
-            for (String currency : new String[]{"US", "DOLLAR", "U5D", "", null}) {
+            for (String currency : new String[]{"US", "DOLLAR", "U5D", "", null, "\u0131NR"}) {
                 StoreProduct product = productWith(buildSku(ProductId.newProductId(), BigDecimal.TEN, currency));
 
-                assertThatThrownBy(product::initState)
+                assertThatThrownBy(() -> product.initState("VND"))
                         .as("currency %s", currency)
                         .isInstanceOf(ValidationException.class)
                         .hasMessageContaining("SKU-");
@@ -333,7 +322,7 @@ class StoreProductTest {
         void initState_rejectsFractionalVnd() {
             StoreProduct product = productWith(buildSku(ProductId.newProductId(), new BigDecimal("10.5"), "VND"));
 
-            assertThatThrownBy(product::initState)
+            assertThatThrownBy(() -> product.initState("VND"))
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining("VND");
         }
@@ -345,7 +334,7 @@ class StoreProductTest {
             for (Object[] c : cases) {
                 StoreProduct product = productWith(buildSku(ProductId.newProductId(), (BigDecimal) c[0], (String) c[1]));
 
-                assertThatThrownBy(product::initState)
+                assertThatThrownBy(() -> product.initState("VND"))
                         .as("price %s %s", c[0], c[1])
                         .isInstanceOf(ValidationException.class);
             }
@@ -359,30 +348,7 @@ class StoreProductTest {
                     buildSku(productId, BigDecimal.TEN, "VND"),
                     buildSku(productId, new BigDecimal("10.5"), "VND"));
 
-            assertThatThrownBy(product::initState).isInstanceOf(ValidationException.class);
-        }
-
-        @Test
-        @DisplayName("addSku rejects an invalid SKU and leaves the SKU list unchanged")
-        void addSku_rejectsInvalidSku() {
-            ProductId productId = ProductId.newProductId();
-            StoreProduct product = productWith(buildSku(productId, BigDecimal.TEN, "VND"));
-
-            assertThatThrownBy(() -> product.addSku(buildSku(productId, new BigDecimal("10.5"), "VND")))
-                    .isInstanceOf(ValidationException.class);
-
-            assertThat(product.getSkus()).hasSize(1);
-        }
-
-        @Test
-        @DisplayName("addSku normalises the currency of the added SKU")
-        void addSku_normalisesCurrency() {
-            ProductId productId = ProductId.newProductId();
-            StoreProduct product = productWith();
-
-            product.addSku(buildSku(productId, BigDecimal.TEN, "usd"));
-
-            assertThat(product.getSkus()).extracting(ProductSku::getCurrency).containsExactly("USD");
+            assertThatThrownBy(() -> product.initState("VND")).isInstanceOf(ValidationException.class);
         }
     }
 }

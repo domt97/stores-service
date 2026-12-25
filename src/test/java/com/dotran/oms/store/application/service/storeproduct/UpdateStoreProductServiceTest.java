@@ -1,5 +1,6 @@
 package com.dotran.oms.store.application.service.storeproduct;
 
+import com.dotran.oms.store.domain.valueobject.StoreConfig;
 import com.dotran.oms.store.application.service.member.SellerAccessGuard;
 import com.dotran.oms.core.domain.id.MerchantId;
 import com.dotran.oms.core.domain.id.ProductId;
@@ -80,7 +81,8 @@ class UpdateStoreProductServiceTest {
     void setUp() {
         service = new UpdateStoreProductService(accessGuard, repository, merchantRepository, storeRepository, outboxEventRepository,
                 mapper, outboxEventHelper);
-        store = Store.builder().id(storeId).merchantId(storeOwner).build();
+        store = Store.builder().id(storeId).merchantId(storeOwner)
+                .config(StoreConfig.builder().currency("vnd").build()).build();
     }
 
     private StoreProduct storedProduct(long version) {
@@ -253,5 +255,32 @@ class UpdateStoreProductServiceTest {
         ArgumentCaptor<ProductChangeSet> changes = ArgumentCaptor.forClass(ProductChangeSet.class);
         verify(repository).applyChanges(eq(product), changes.capture(), eq(6L));
         assertThat(changes.getValue().added()).extracting(added -> added.getSku().getValue()).containsExactly("NEW");
+    }
+
+    @Test
+    @DisplayName("BR-STO-09: a SKU in another currency than the store's → 400; judged on an old version → 409; nothing written")
+    void anotherCurrency() {
+        found(storedProduct(5));
+        List<UpdateProductSkuCmd> usd = List.of(UpdateProductSkuCmd.builder().sku(SKU.of("A")).name("Size A")
+                .price(new BigDecimal("100")).currency("USD").status(ProductSkuStatus.ACTIVE).build());
+
+        assertThatThrownBy(() -> service.updateProduct(cmd(5, "Milk Tea", usd)))
+                .isInstanceOf(ValidationException.class).hasMessageContaining("Prices must be in VND");
+        assertThatThrownBy(() -> service.updateProduct(cmd(4, "Milk Tea", usd)))
+                .isInstanceOf(ProductVersionConflictException.class);
+
+        verifyNothingWritten();
+    }
+
+    @Test
+    @DisplayName("a store without settings → 400 with a clear text, no null pointer")
+    void storeWithoutSettings() {
+        store = Store.builder().id(storeId).merchantId(storeOwner).build();
+        found(storedProduct(5));
+
+        assertThatThrownBy(() -> service.updateProduct(cmd(5, "Milk Tea", List.of(sku("A", "100", ProductSkuStatus.ACTIVE)))))
+                .isInstanceOf(ValidationException.class).hasMessageContaining("no currency in its settings");
+
+        verifyNothingWritten();
     }
 }
