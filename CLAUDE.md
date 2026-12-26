@@ -140,8 +140,8 @@ Stores (config, address, business hours, availability windows), the store's **ow
   2 min; any KEYS_UNAVAILABLE; a spike of INVALID_TOKEN; `store.access.denied` rising (a wrong setting, or someone trying
   ids; see *Not counted*); `store.member.busy` rising (a member or invitation row stays locked, or the database is slow);
   `store.cart_items.refused` rising (carts show unknown prices: the database is slow, or 4 cart reads at once are too few);
-  `store.order_quote.refused` > 0 (order-service repeats once, at once; refused twice, it rejects
-  the checkout for good with `STORE_UNAVAILABLE`);
+  `store.order_quote.refused` rising (a placement asks again every second within its 20 s and only then rejects the
+  checkout for good with `STORE_UNAVAILABLE`; a delivery quote gives up and the shopper asks again);
   `store.schedule.unreadable` > 0 (a store that never sells: find it by its time zone and business hours).
 
 ## Layout (`com.dotran.oms.store`)
@@ -283,7 +283,8 @@ Profile `core` is always included (`spring.profiles.include` in `application.yam
   (`app.order-quote`, `OrderQuoteLimits`) before the transaction and its connection; none within 400 ms → 503
   `ORDER_QUOTE_BUSY` + `Retry-After: 1`, also for a store that would be a 404. A read over 2 s is a 500; the wait for a
   connection (up to 20 s, with the permit held) comes on top when the pool is used up. order-service gives
-  a call 3 s and repeats a 5xx once, at once; a second one rejects the checkout.
+  a call 3 s and repeats a 5xx once, at once; a second one rejects the checkout, except this 503: a placement asks again
+  every second within its 20 s for all stores.
 - **Cart items (internal, ADR 0011)**: `POST /internal/v1/store/cart-items` (`GetCartItemsService`), for cart-service only:
   1..10 stores, each once, each with at least one code, 1..100 codes in all (400 otherwise); **four queries whatever the
   size** (`CartItemsIT` counts them). A store that does not exist and one of another merchant give the same `found: false`
