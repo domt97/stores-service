@@ -1,0 +1,4 @@
+# Only the built jar goes to the Docker build, nothing else from this folder (Dockerfile).
+*
+!build/libs/*.jar
+build/libs/*-plain.jar

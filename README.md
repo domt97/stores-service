@@ -205,6 +205,11 @@ AWS_S3_STORE_PRODUCT_BUCKET=<bucket> ./gradlew bootRun
 ./gradlew bootRun --args='--spring.profiles.active=localdev'
 ```
 
+```bash
+# As a container, next to the infrastructure (development repo, docs/local-apps.md)
+cd ../development/docker && ./apps.sh up
+```
+
 App starts on **http://localhost:8048**  
 Health (management port, must be free too): **http://localhost:9048/actuator/health**  
 Swagger UI: **http://localhost:8048/swagger-ui.html**
